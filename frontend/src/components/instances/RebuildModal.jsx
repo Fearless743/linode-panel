@@ -93,12 +93,6 @@ export default function RebuildModal({ inst, boundAgentName, onClose, onConfirm 
           onChange={(e) => setRootPassword(e.target.value)}
           disabled={busy}
         />
-        <p className="boot-script-hint">
-          填写后会保存为该实例的 root 密码，重建时用于创建新实例；
-          {passwordConfigured
-            ? "该实例已保存密码，留空即使用已保存的密码。"
-            : "该实例尚未保存密码，留空则新实例仅使用一次性 SSH 密钥登录。"}
-        </p>
       </FormField>
       <div className="modal-actions">
         <Button variant="ghost" onClick={onClose} disabled={busy}>

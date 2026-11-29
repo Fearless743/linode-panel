@@ -63,10 +63,6 @@ export default function Notify() {
   return (
     <section className="panel">
       <h2 className="panel-title">通知设置</h2>
-      <p className="boot-script-hint">
-        配置 Telegram Bot 后，被墙触发双机轮换 / 自动换 IP 重建成功时会通知旧 IP → 新 IP，并显示距离上次被墙的间隔。
-        获取方式：与 @BotFather 创建 Bot 拿到 Token，与 @userinfobot 获取 Chat ID。
-      </p>
       <div className="modal-field">
         <label className="exec-option">
           <input
@@ -77,7 +73,6 @@ export default function Notify() {
           />
           <span className="exec-option-text">
             <span>开启 TG 通知</span>
-            <span className="exec-option-sub">关闭后被墙不再推送</span>
           </span>
         </label>
       </div>

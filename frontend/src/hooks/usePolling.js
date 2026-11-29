@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export function usePolling(fn, intervalMs, enabled = true) {
   // 用 ref 保存最新 fn，避免闭包捕获旧函数。
   const fnRef = useRef(fn);
-  fnRef.current = fn;
   const timerRef = useRef(null);
   const [running, setRunning] = useState(enabled);
 
@@ -24,6 +23,10 @@ export function usePolling(fn, intervalMs, enabled = true) {
     timerRef.current = setInterval(() => fnRef.current(), intervalMs);
     setRunning(true);
   }, [intervalMs, stop]);
+
+  useEffect(() => {
+    fnRef.current = fn;
+  }, [fn]);
 
   useEffect(() => {
     if (enabled) start();

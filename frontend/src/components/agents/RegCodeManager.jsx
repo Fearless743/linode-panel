@@ -20,9 +20,6 @@ export default function RegCodeManager({ onSetRegcode, onGenRegcode }) {
           </Button>
         </div>
       </div>
-      <p className="agents-muted">
-        注册码是 Agent 接入面板的唯一凭据：远程主机首次运行 agent 时用 --code 注册即可。
-      </p>
       {setOpen && (
         <SetRegcodeModal
           onSetRegcode={onSetRegcode}

@@ -150,7 +150,9 @@ export default function AccountConfigModal({ token, onClose, onSaved, instances 
       setTimeout(async () => {
         try {
           applyConfig(await getSelfHeal(token.id));
-        } catch {}
+        } catch {
+          // 延迟读取失败时忽略，保留当前配置。
+        }
       }, 2000);
     } catch (err) {
       setStatus({ msg: "触发失败：" + (err.message || "未知错误"), cls: "error" });
@@ -163,10 +165,6 @@ export default function AccountConfigModal({ token, onClose, onSaved, instances 
 
   return (
     <Modal title={"自愈设置 · " + (token.label || "#" + token.id)} onClose={onClose}>
-      <p className="boot-script-hint">
-        被墙检测只有一套配置：开机脚本、root 密码、检测端口与失败阈值在此统一设置；
-        选择一种模式即可，模式之间互斥。同账号所有实例共用。
-      </p>
       {loading ? (
         <div className="users-empty">正在加载…</div>
       ) : (
@@ -219,10 +217,6 @@ export default function AccountConfigModal({ token, onClose, onSaved, instances 
                   <input type="number" min="1" max="1440" value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} />
                 </div>
               </div>
-              <p className="boot-script-hint">
-                检测端口指向国内连通性探测端口（如 443、8443），与 SSH 登录端口互不影响。
-              </p>
-
               {mode === "dual" && (
                 <div className="modal-field">
                   <label>使用中实例（模板，作为 A）</label>
@@ -234,9 +228,6 @@ export default function AccountConfigModal({ token, onClose, onSaved, instances 
                       </option>
                     ))}
                   </select>
-                  <p className="boot-script-hint">
-                    一个账号只管理一对 A/B；双机接管的实例会自动跳过单实例换 IP，避免重复删机。
-                  </p>
                 </div>
               )}
 

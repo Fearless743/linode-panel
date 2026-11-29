@@ -13,9 +13,12 @@ export function useApiFetch(url, options = {}) {
   const mountedRef = useRef(true);
   // 用 ref 保存 options，避免内联对象导致 reload 引用不稳定而重复请求。
   const optionsRef = useRef(options);
-  optionsRef.current = options;
   // 请求序号，仅采纳最后一次发起的请求结果。
   const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
 
   const reload = useCallback(() => {
     const id = ++requestIdRef.current;

@@ -1,31 +1,81 @@
-/* 基础样式：reset、全局 body/字体、通用按钮、spinner、通用工具类 */
+/* 基础样式：字体、标题、按钮、焦点、Reicon 图标、spinner、工具类 */
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--bg);
-  color: var(--text);
   font-size: var(--font-size-base);
+  font-weight: var(--weight-regular);
   line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .hidden {
   display: none !important;
 }
 
-/* ---------- 通用按钮 ---------- */
+/* Reicon：18px 字形 / 1.5px 描边 / 透明 24×24 容器 */
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  color: inherit;
+}
+
+.icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+/* ---------- 通用按钮：8px 内边距网格、8px 圆角、无阴影 ---------- */
 .btn {
   font: inherit;
+  font-weight: var(--weight-medium);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 6px 14px;
+  padding: var(--space-2) var(--space-4);
   cursor: pointer;
-  background: var(--bg-elevated);
   color: var(--text);
+  background: var(--bg);
   transition: var(--transition-fast);
 }
 
@@ -46,7 +96,7 @@ body {
 
 .btn-ghost {
   background: transparent;
-  border-color: var(--border);
+  border-color: transparent;
   color: var(--text);
 }
 
@@ -73,8 +123,8 @@ body {
 /* ---------- 通用 spinner ---------- */
 .spinner {
   display: inline-block;
-  width: var(--space-3);
-  height: var(--space-3);
+  width: 12px;
+  height: 12px;
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;

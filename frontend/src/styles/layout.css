@@ -1,4 +1,4 @@
-/* 布局：左侧导航、page、page-status、banner、登录视图、模态框 */
+/* 布局：左侧导航、页面容器、横幅、登录视图、模态框 */
 
 /* ---------- 应用外壳：左侧导航 + 主内容 ---------- */
 .app-shell {
@@ -6,14 +6,13 @@
   min-height: 100vh;
 }
 
-/* ---------- 左侧导航 ---------- */
+/* ---------- 左侧导航：靠背景色与对齐分层，不画多余分隔线 ---------- */
 .sidebar {
-  width: 220px;
+  width: 240px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
-  border-right: 1px solid var(--border);
   position: sticky;
   top: 0;
   height: 100vh;
@@ -21,30 +20,32 @@
 }
 
 .sidebar-header {
-  padding: var(--space-5) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  padding: var(--space-6) var(--space-5);
 }
 
 .app-title {
   font-size: var(--font-size-title);
-  margin: 0;
+  font-weight: var(--weight-bold);
 }
 
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-3) var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
   flex: 1;
 }
 
 .sidebar-nav .nav-link {
-  display: block;
-  padding: 9px var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
   text-decoration: none;
   color: var(--text-muted);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-base);
+  font-weight: var(--weight-medium);
   transition: var(--transition-fast);
 }
 
@@ -54,21 +55,24 @@
 }
 
 .sidebar-nav .nav-link.active {
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-weight: 600;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.sidebar-nav .nav-link.active .icon {
+  color: var(--accent);
 }
 
 .sidebar-footer {
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border);
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .sidebar-footer .current-user {
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -87,13 +91,12 @@
   flex-direction: column;
 }
 
-/* ---------- 页面容器 ---------- */
 .main {
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5) var(--space-6);
 }
 
 .page {
-  padding: var(--space-5) var(--space-6);
+  padding: var(--space-7) var(--space-8);
   max-width: 1200px;
   margin: 0 auto;
   width: 100%;
@@ -101,7 +104,7 @@
 
 .page-status {
   color: var(--text-muted);
-  padding: var(--space-5) 0;
+  padding: var(--space-7) 0;
   text-align: center;
 }
 
@@ -112,14 +115,15 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
   text-align: center;
-  padding: var(--space-5);
+  padding: var(--space-6);
 }
 
 .error-boundary-title {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-bold);
 }
 
 .error-boundary-text {
@@ -129,7 +133,7 @@
 
 .empty-state {
   color: var(--text-muted);
-  padding: 30px 0;
+  padding: var(--space-7) 0;
   text-align: center;
 }
 
@@ -137,17 +141,17 @@
   overflow-x: auto;
 }
 
-/* ---------- 横幅 ---------- */
+/* ---------- 横幅：中性底 + 状态色文字 ---------- */
 .banner {
-  margin: var(--space-3) var(--space-5) 0;
-  padding: 10px 14px;
-  border: 1px solid var(--danger);
+  margin: var(--space-4) var(--space-6) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  background: var(--bg-elevated);
   color: var(--danger);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
 }
 
 .banner .banner-text {
@@ -156,7 +160,7 @@
 
 .banner .btn {
   flex-shrink: 0;
-  padding: var(--space-1) 10px;
+  padding: var(--space-1) var(--space-3);
 }
 
 /* ---------- 登录视图 ---------- */
@@ -170,40 +174,42 @@
 
 .login-card {
   width: 100%;
-  max-width: 340px;
+  max-width: 360px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: var(--space-6) 22px;
+  padding: var(--space-6);
   box-shadow: var(--shadow-modal);
 }
 
 .login-title {
-  font-size: var(--font-size-xl);
-  margin: 0 0 18px;
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-bold);
+  margin: 0 0 var(--space-6);
   text-align: center;
 }
 
 .login-field {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
 .login-field label {
   display: block;
   font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  margin-bottom: var(--space-1);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  margin-bottom: var(--space-2);
 }
 
 .login-input {
   width: 100%;
   font: inherit;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-base);
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: var(--space-3) var(--space-4);
 }
 
 .login-input:focus {
@@ -213,13 +219,13 @@
 
 .login-submit {
   width: 100%;
-  margin-top: 6px;
+  margin-top: var(--space-4);
 }
 
 .login-error {
   color: var(--danger);
   font-size: var(--font-size-sm);
-  margin-top: 10px;
+  margin-top: var(--space-4);
   word-break: break-all;
 }
 
@@ -240,7 +246,7 @@
   max-width: 560px;
   max-height: 90vh;
   overflow-y: auto;
-  background: var(--bg-elevated);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
@@ -248,43 +254,44 @@
 
 .modal-title {
   margin: 0;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--font-size-lg);
+  padding: var(--space-6) var(--space-6) 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-bold);
 }
 
 .modal-body {
-  padding: 14px 18px 18px;
+  padding: var(--space-5) var(--space-6) var(--space-6);
 }
 
 .modal-warning {
   color: var(--danger);
-  font-weight: 600;
-  margin: 0 0 var(--space-2);
+  font-weight: var(--weight-bold);
+  margin: 0 0 var(--space-3);
 }
 
 .modal-detail {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-  margin: 0 0 14px;
+  margin: 0 0 var(--space-4);
   line-height: 1.6;
 }
 
 .modal-field {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
 .modal-field label {
   display: block;
   font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  margin-bottom: var(--space-1);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  margin-bottom: var(--space-2);
 }
 
 .modal-field label.switch-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: 0;
   color: var(--text);
 }
@@ -292,23 +299,44 @@
 .modal-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 .modal-input,
 .modal-textarea {
   width: 100%;
   font: inherit;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-base);
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: var(--space-3) var(--space-4);
 }
 
 .modal-input:focus,
 .modal-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* 未显式加 class 的表单控件（迁移 / 自愈弹窗）与 .modal-input 保持一致 */
+.modal-field select:not([class]),
+.modal-field input:not([class]):not([type="checkbox"]):not([type="radio"]),
+.modal-field textarea:not([class]) {
+  width: 100%;
+  font: inherit;
+  font-size: var(--font-size-base);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+}
+
+.modal-field select:not([class]):focus,
+.modal-field input:not([class]):not([type="checkbox"]):not([type="radio"]):focus,
+.modal-field textarea:not([class]):focus {
   outline: none;
   border-color: var(--accent);
 }
@@ -324,33 +352,36 @@
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
+  gap: var(--space-3);
+  margin-top: var(--space-6);
 }
 
 .modal-error {
   color: var(--danger);
   font-size: var(--font-size-sm);
-  margin-top: 10px;
+  margin-top: var(--space-4);
   word-break: break-all;
 }
 
 /* ---------- 响应式：窄屏时收窄侧边栏 ---------- */
 @media (max-width: 860px) {
   .sidebar {
-    width: 180px;
+    width: 200px;
   }
 
   .sidebar-header {
-    padding: var(--space-4) var(--space-3);
+    padding: var(--space-5) var(--space-4);
   }
 
   .sidebar-nav .nav-link {
-    padding: 8px var(--space-2);
-    font-size: var(--font-size-sm);
+    padding: var(--space-2) var(--space-3);
   }
 
   .sidebar-footer {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .page {
+    padding: var(--space-5) var(--space-4);
   }
 }

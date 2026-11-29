@@ -111,7 +111,7 @@ export default function Accounts() {
   }
 
   // 编辑弹窗字段描述。
-  function editFieldsFor(t) {
+  function editFieldsFor() {
     const placeholder =
       agents.length === 0
         ? "暂无已注册 Agent"
@@ -159,11 +159,6 @@ export default function Accounts() {
   return (
     <section className="panel">
       <h2 className="panel-title">账号管理</h2>
-      <p className="boot-script-hint">
-        每个账号对应一个 Linode PAT；绑定后可用于聚合实例、开关机与创建实例。将账号绑定到
-        某个 Agent 后，该账号的开关机、重建、删除等操作会自动经该 Agent 执行（未绑定则面板直发）。
-      </p>
-
       {/* 账号列表 */}
       <div className="agents-section">
         <div className="agents-section-head">
@@ -277,7 +272,7 @@ export default function Accounts() {
         <EditFormModal
           title={"编辑账号 · " + (editToken.label || "#" + editToken.id)}
           description="修改账号名称与绑定执行 Agent"
-          fields={editFieldsFor(editToken)}
+          fields={editFieldsFor()}
           initialValues={editInitialValuesFor(editToken)}
           busyLabel="保存中…"
           onSubmit={(values) => handleEditSubmit(editToken, values)}

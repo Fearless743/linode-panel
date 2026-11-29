@@ -10,12 +10,9 @@ export default function InstanceRow({
   inst,
   st,
   rebuildRunning,
-  hasCustomScript,
-  autoRebuildEnabled,
   hasPerm,
   onAction,
   onRebuild,
-  onEdit,
   onMigrate,
   onDelete,
 }) {
@@ -129,12 +126,12 @@ export default function InstanceRow({
             {inst.label || "（未命名）"}
             <span className="instance-id">#{inst.id}</span>
             {!missing && inst.dual_role === "active" && (
-              <span className="tag" title="双机轮询正在使用的实例" style={{ marginLeft: 6, background: "#1677ff", color: "#fff", border: "none" }}>
+              <span className="tag tag-active" title="双机轮询正在使用的实例">
                 使用中
               </span>
             )}
             {!missing && inst.dual_role === "standby" && (
-              <span className="tag" title="双机轮询备用实例（关机待命）" style={{ marginLeft: 6 }}>
+              <span className="tag" title="双机轮询备用实例（关机待命）">
                 备用
               </span>
             )}

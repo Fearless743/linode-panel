@@ -144,7 +144,6 @@ function PATSection({ user, onChanged }) {
 
   return (
     <>
-      <p className="modal-detail">该用户的 PAT（仅显示掩码，完整 token 不回显）。</p>
       <div className="pat-list">
         {tokens === null && <div className="users-empty">正在加载…</div>}
         {tokens !== null && tokens.length === 0 && <div className="users-empty">暂无 PAT</div>}

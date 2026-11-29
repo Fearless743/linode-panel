@@ -174,10 +174,6 @@ export default function CreateInstanceModal({ tokens, onClose, onCreated }) {
       </div>
       <div className="modal-field">
         <label htmlFor="create-script">开机脚本（可选）</label>
-        <p className="boot-script-hint">
-          创建后由面板在实例启动后通过 Lish 控制台以 root 身份执行，并保存为该实例配置（重建时也会执行）；
-          留空则不执行。
-        </p>
         <textarea
           id="create-script"
           className="boot-script-textarea"

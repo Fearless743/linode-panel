@@ -37,9 +37,6 @@ export default function AgentInstallModal({ code, onClose }) {
           复制
         </Button>
       </div>
-      <p className="agents-muted">
-        在目标主机安装 linode-panel-agent 二进制后执行该命令即可接入。
-      </p>
       <div className="modal-actions">
         <Button onClick={onClose}>我已保存</Button>
       </div>

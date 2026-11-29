@@ -1,9 +1,14 @@
 // SSH 命令卡：展示实例 SSH 连接命令 + 端口探测状态行。
 // 端口探测状态由 useInstancePolling 写入行状态（sshReady/sshTimeout/sshError）。
+import Icon from "../ui/Icon.jsx";
 
 function makeProbeLine(st) {
   if (st.sshReady) {
-    return <div className="ssh-probe ok">✓ SSH 端口可达</div>;
+    return (
+      <div className="ssh-probe ok">
+        <Icon name="check" /> SSH 端口可达
+      </div>
+    );
   }
   if (st.sshTimeout) {
     return <div className="ssh-probe error">SSH 仍不可达，可稍后手动刷新</div>;

@@ -1,4 +1,3 @@
-/* eslint-disable react/prop-types */
 // usePolling Hook 单元测试：mock 定时器验证 立即执行 / interval / 停止 / 卸载清理。
 // node 环境无 DOM：使用极简容器桩 + react-dom/client 的 createRoot 挂载一个返回 null 的
 // 探针组件，使 useEffect/useState 在真实 React 中运行。

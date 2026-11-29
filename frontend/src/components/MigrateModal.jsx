@@ -64,10 +64,6 @@ export default function MigrateModal({ tokens, instances, initialScope = "accoun
 
   return (
     <Modal title="迁移" onClose={onClose}>
-      <p className="boot-script-hint">
-        把实例或整个账号的机器与面板配置（开机脚本、root 密码、自愈配置）迁移到目标账号：
-        在目标账号按相同配置创建新实例并迁移缓存记录；可选删除源实例。
-      </p>
       <div className="modal-field">
         <label>迁移范围</label>
         <select value={scope} onChange={(e) => setScope(e.target.value)} disabled={busy}>
@@ -124,7 +120,6 @@ export default function MigrateModal({ tokens, instances, initialScope = "accoun
           <input type="checkbox" checked={deleteSource} onChange={(e) => setDeleteSource(e.target.checked)} disabled={busy} />
           <span className="exec-option-text">
             <span>迁移后删除源实例</span>
-            <span className="exec-option-sub">关闭则源实例保留（仅复制配置）</span>
           </span>
         </label>
       </div>

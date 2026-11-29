@@ -31,9 +31,6 @@ export default function AddTokenModal({ onClose, onAdded }) {
 
   return (
     <Modal title="绑定新账号" onClose={onClose}>
-      <p className="modal-detail">
-        每个账号对应一个 Linode PAT；绑定后可用于聚合实例、开关机与创建实例。
-      </p>
       <div className="modal-field">
         <label htmlFor="add-token-label">名称</label>
         <input

@@ -39,7 +39,10 @@ export default function Instances() {
   const [refreshingKey, setRefreshingKey] = useState(null);
 
   const instancesRef = useRef([]);
-  instancesRef.current = instances;
+
+  useEffect(() => {
+    instancesRef.current = instances;
+  }, [instances]);
 
   const findInstance = useCallback(
     (id) => instancesRef.current.find((i) => i.id === id),

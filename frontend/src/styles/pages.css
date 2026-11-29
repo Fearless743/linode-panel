@@ -10,7 +10,7 @@
 .instances th,
 .instances td {
   text-align: left;
-  padding: 10px var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
@@ -18,10 +18,7 @@
 .instances th {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: var(--bg-elevated);
+  font-weight: var(--weight-bold);
 }
 
 .instances tbody tr:hover {
@@ -35,13 +32,13 @@
 .instance-id {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-  font-weight: 400;
-  margin-left: 6px;
+  font-weight: var(--weight-regular);
+  margin-left: var(--space-2);
 }
 
 .account-group-row td {
   background: var(--bg-elevated);
-  padding: 8px var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
 }
 
@@ -59,7 +56,7 @@
 .account-group-count {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-  margin-left: 8px;
+  margin-left: var(--space-2);
 }
 
 .ip-cell {
@@ -78,21 +75,15 @@
 
 /* ---------- 通用面板 / 开机脚本 ---------- */
 .panel {
-  margin: 14px var(--space-5) 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  overflow: hidden;
+  margin: 0;
+}
+
+.panel-title {
+  margin: 0 0 var(--space-6);
 }
 
 .boot-script-body {
-  padding: var(--space-3) 14px;
-}
-
-.boot-script-hint {
-  margin: 0 0 10px;
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  padding: var(--space-4) 0;
 }
 
 .boot-script-textarea {
@@ -104,7 +95,7 @@
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: var(--space-2) 10px;
+  padding: var(--space-3) var(--space-4);
   resize: vertical;
   min-height: 10em;
 }
@@ -117,8 +108,8 @@
 .boot-script-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 10px;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
 }
 
 .boot-script-status {
@@ -145,7 +136,7 @@
 .edit-modal-tab {
   font: inherit;
   font-size: var(--font-size-sm);
-  padding: var(--space-1) 12px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
@@ -165,7 +156,7 @@
 
 /* ---------- 任务页 ---------- */
 .tasks-content {
-  padding: 10px 14px;
+  padding: var(--space-4) 0;
 }
 
 .tasks-empty {
@@ -182,7 +173,7 @@
 .users-table th,
 .users-table td {
   text-align: left;
-  padding: var(--space-2) 10px;
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -198,7 +189,7 @@
   width: auto;
   min-width: 180px;
   max-width: 240px;
-  padding: 6px 8px;
+  padding: var(--space-2) var(--space-3);
   font-size: var(--font-size-sm);
 }
 
@@ -218,7 +209,7 @@
 .agents-table th,
 .agents-table td {
   text-align: left;
-  padding: var(--space-2) 10px;
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -238,25 +229,15 @@
 .auto-rebuild-state {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--bg-elevated);
 }
 
 /* ---------- 账号组 ---------- */
 .ag-content {
-  padding: var(--space-3) 14px;
-}
-
-.ag-hint {
-  margin: 0;
-  flex: 1;
-}
-
-.ag-notice {
-  margin: 0 0 var(--space-2);
+  padding: var(--space-4) 0;
 }
 
 .ag-grid {
@@ -269,6 +250,10 @@
 /* 卡片复用 .panel 的边框/背景，去掉其页面级外边距。 */
 .ag-card {
   margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  padding: var(--space-5);
 }
 
 .ag-card-head {
@@ -276,7 +261,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-3) 14px;
+  padding: 0 0 var(--space-4);
   border-bottom: 1px solid var(--border);
 }
 
@@ -286,19 +271,19 @@
 
 .ag-card-title {
   margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: 600;
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-bold);
   word-break: break-all;
 }
 
 .ag-card-meta {
-  margin-top: 2px;
+  margin-top: var(--space-1);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
 
 .ag-card-empty {
-  padding: var(--space-3) 14px;
+  padding: var(--space-4) 0;
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
@@ -306,7 +291,7 @@
 .ag-member-list {
   list-style: none;
   margin: 0;
-  padding: 6px 14px 10px;
+  padding: var(--space-2) 0 var(--space-3);
 }
 
 .ag-member-row {
@@ -351,7 +336,7 @@
 
 /* 账号页：余额/状态单元格（状态胶囊下的余额小字）。 */
 .acct-balance {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--font-size-xs);
   color: var(--text-muted);
 }
@@ -397,9 +382,8 @@
 
 /* 替换配置弹窗内单个实例的配置块。 */
 .ag-failover-item {
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg);
+  background: var(--bg-elevated);
   padding: var(--space-3);
   margin-bottom: var(--space-2);
 }
@@ -442,7 +426,7 @@
 .ag-failover-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }

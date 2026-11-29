@@ -50,7 +50,8 @@ export async function apiFetch(url, options = {}) {
   const timeout = typeof options.timeout === "number" ? options.timeout : DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
-  const { timeout: _timeout, ...rest } = options;
+  const rest = { ...options };
+  delete rest.timeout;
   try {
     const res = await fetch(url, { ...rest, signal: controller.signal });
     let body = null;
