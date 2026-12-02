@@ -14,6 +14,14 @@ describe("AccountHealthCell", () => {
     expect(html).toContain("未出账 0.50");
   });
 
+  it("余额显示赠金", () => {
+    const html = renderToStaticMarkup(
+      <AccountHealthCell token={{ health_status: "ok", balance: 2.0, balance_uninvoiced: 0, credit_remaining: 5.0 }} />
+    );
+    expect(html).toContain("欠款 2.00");
+    expect(html).toContain("赠金 5.00");
+  });
+
   it("余额不足渲染黄色 pill", () => {
     const html = renderToStaticMarkup(
       <AccountHealthCell token={{ health_status: "no_balance", balance: 3.0, balance_uninvoiced: 0 }} />

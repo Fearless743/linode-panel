@@ -34,25 +34,70 @@ func TestAccountHealthProbeWith(t *testing.T) {
 			name:       "余额正常（有零余额）",
 			acct:       linode.Account{Balance: 0, BalanceUninvoiced: 0},
 			wantStatus: HealthOK,
-			wantDetail: "余额正常：欠款 0.00，未出账 0.00",
+			wantDetail: "余额正常：欠款 0.00，未出账 0.00，赠金 0.00",
 		},
 		{
 			name:       "余额正常（有结余）",
 			acct:       linode.Account{Balance: -3.5, BalanceUninvoiced: 0},
 			wantStatus: HealthOK,
-			wantDetail: "余额正常：欠款 -3.50，未出账 0.00",
+			wantDetail: "余额正常：欠款 -3.50，未出账 0.00，赠金 0.00",
 		},
 		{
 			name:       "余额不足（欠款超阈值）",
 			acct:       linode.Account{Balance: 5.5, BalanceUninvoiced: 0},
 			wantStatus: HealthNoBalance,
-			wantDetail: "余额不足：欠款 5.50，未出账 0.00",
+			wantDetail: "余额不足：欠款 5.50，未出账 0.00，赠金 0.00",
 		},
 		{
 			name:       "余额不足（未出账超阈值）",
 			acct:       linode.Account{Balance: 0, BalanceUninvoiced: 2.75},
 			wantStatus: HealthNoBalance,
-			wantDetail: "余额不足：欠款 0.00，未出账 2.75",
+			wantDetail: "余额不足：欠款 0.00，未出账 2.75，赠金 0.00",
+		},
+		{
+			name: "赠金抵扣欠款：欠款 5.50 但赠金 10.00 → 余额正常",
+			acct: linode.Account{
+				Balance: 5.5,
+				ActivePromotions: []linode.Promotion{
+					{CreditRemaining: 10.0},
+				},
+			},
+			wantStatus: HealthOK,
+			wantDetail: "余额正常：欠款 5.50，未出账 0.00，赠金 10.00",
+		},
+		{
+			name: "赠金部分抵扣：欠款 5.50 赠金 2.00 → 仍余额不足",
+			acct: linode.Account{
+				Balance: 5.5,
+				ActivePromotions: []linode.Promotion{
+					{CreditRemaining: 2.0},
+				},
+			},
+			wantStatus: HealthNoBalance,
+			wantDetail: "余额不足：欠款 5.50，未出账 0.00，赠金 2.00",
+		},
+		{
+			name: "赠金抵扣未出账：未出账 2.75 赠金 5.00 → 余额正常",
+			acct: linode.Account{
+				BalanceUninvoiced: 2.75,
+				ActivePromotions: []linode.Promotion{
+					{CreditRemaining: 5.0},
+				},
+			},
+			wantStatus: HealthOK,
+			wantDetail: "余额正常：欠款 0.00，未出账 2.75，赠金 5.00",
+		},
+		{
+			name: "多条赠金汇总：欠款 8.00 两条赠金共 10.00 → 余额正常",
+			acct: linode.Account{
+				Balance: 8.0,
+				ActivePromotions: []linode.Promotion{
+					{CreditRemaining: 6.0},
+					{CreditRemaining: 4.0},
+				},
+			},
+			wantStatus: HealthOK,
+			wantDetail: "余额正常：欠款 8.00，未出账 0.00，赠金 10.00",
 		},
 		{
 			name:       "阈值边界：余额恰好等于阈值不算不足",
@@ -123,7 +168,7 @@ func TestProbeAccountHealthHTTP(t *testing.T) {
 	if status != HealthNoBalance {
 		t.Fatalf("status = %q, want %q (detail=%q)", status, HealthNoBalance, detail)
 	}
-	if !strings.Contains(detail, "余额不足：欠款 12.50，未出账 0.50") {
+	if !strings.Contains(detail, "余额不足：欠款 12.50，未出账 0.50，赠金 0.00") {
 		t.Fatalf("detail = %q", detail)
 	}
 }

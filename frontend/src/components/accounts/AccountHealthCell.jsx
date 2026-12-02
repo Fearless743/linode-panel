@@ -9,12 +9,15 @@ const PILL_CLS = {
   banned: "status-danger",
 };
 
-// 余额显示：欠款 + 未出账（正数=欠款）；探测失败或未返回时显示 "—"。
+// 余额显示：欠款 + 未出账 + 赠金（正数=欠款，赠金可抵扣欠款）；
+// 探测失败或未返回时显示 "—"。
 function fmtBalance(token) {
   if (token.balance == null && token.balance_uninvoiced == null) return "—";
   const due = (token.balance ?? 0).toFixed(2);
   const unbilled = (token.balance_uninvoiced ?? 0).toFixed(2);
-  return "欠款 " + due + " / 未出账 " + unbilled;
+  const credit = token.credit_remaining != null ? (token.credit_remaining ?? 0).toFixed(2) : null;
+  const base = "欠款 " + due + " / 未出账 " + unbilled;
+  return credit != null ? base + " / 赠金 " + credit : base;
 }
 
 export default function AccountHealthCell({ token }) {
@@ -31,7 +34,7 @@ export default function AccountHealthCell({ token }) {
       <span className={cls} title={tip}>
         <span>{label}</span>
       </span>
-      <div className="acct-balance" title="余额（欠款 / 未出账）">
+      <div className="acct-balance" title="余额（欠款 / 未出账 / 赠金）">
         {fmtBalance(token)}
       </div>
     </>

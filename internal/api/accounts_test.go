@@ -27,6 +27,9 @@ func accountHealthAPI(t *testing.T) *httptest.Server {
 		switch pat {
 		case "pat_ok":
 			_, _ = io.WriteString(w, `{"balance":-1.5,"balance_uninvoiced":0}`)
+		case "pat_credit":
+			// 欠款 2.00 但有 5.00 赠金 → 赠金抵扣后余额正常。
+			_, _ = io.WriteString(w, `{"balance":2.0,"balance_uninvoiced":0,"active_promotions":[{"summary":"promo","credit_remaining":"5.00","this_month_credit_remaining":"5.00","credit_monthly_cap":"10.00","expire_dt":"2026-12-31T23:59:59","service_type":"all"}]}`)
 		case "pat_nobalance":
 			_, _ = io.WriteString(w, `{"balance":2.0,"balance_uninvoiced":0}`)
 		case "pat_banned":
@@ -141,12 +144,13 @@ func TestAccountTokensWithHealth(t *testing.T) {
 	srv, session := rebuildServer(t, h)
 	srv.APIBase = mock.URL
 
-	// 为 admin 绑定 4 个不同状态的 PAT。
+	// 为 admin 绑定 5 个不同状态的 PAT。
 	for _, p := range []struct {
 		label string
 		pat   string
 	}{
 		{"ok", "pat_ok"},
+		{"credit", "pat_credit"},
 		{"no_balance", "pat_nobalance"},
 		{"banned", "pat_banned"},
 		{"error", "pat_unknown"},
@@ -167,12 +171,13 @@ func TestAccountTokensWithHealth(t *testing.T) {
 		Tokens []tokenJSON `json:"tokens"`
 	}
 	decodeJSON(t, rr, &list)
-	if len(list.Tokens) != 5 {
-		t.Fatalf("tokens = %d, want 5 (body=%s)", len(list.Tokens), rr.Body.String())
+	if len(list.Tokens) != 6 {
+		t.Fatalf("tokens = %d, want 6 (body=%s)", len(list.Tokens), rr.Body.String())
 	}
 
 	wantStatusByLabel := map[string]string{
 		"ok":         HealthOK,
+		"credit":     HealthOK,
 		"no_balance": HealthNoBalance,
 		"banned":     HealthBanned,
 		"error":      HealthError,
@@ -195,8 +200,11 @@ func TestAccountTokensWithHealth(t *testing.T) {
 		if tok.HealthCheckedAt == "" {
 			t.Fatalf("label=%q: health_checked_at empty", tok.Label)
 		}
-		if want == HealthOK && (tok.Balance != -1.5 || tok.BalanceUninvoiced != 0) {
-			t.Fatalf("label=ok: balance=%.2f uninvoiced=%.2f, want -1.5/0", tok.Balance, tok.BalanceUninvoiced)
+		if want == HealthOK && tok.Label == "ok" && (tok.Balance != -1.5 || tok.BalanceUninvoiced != 0 || tok.CreditRemaining != 0) {
+			t.Fatalf("label=ok: balance=%.2f uninvoiced=%.2f credit=%.2f, want -1.5/0/0", tok.Balance, tok.BalanceUninvoiced, tok.CreditRemaining)
+		}
+		if want == HealthOK && tok.Label == "credit" && (tok.Balance != 2.0 || tok.CreditRemaining != 5.0) {
+			t.Fatalf("label=credit: balance=%.2f credit=%.2f, want 2.0/5.0 (赠金应抵扣欠款判为正常)", tok.Balance, tok.CreditRemaining)
 		}
 		if want == HealthNoBalance && tok.Balance != 2.0 {
 			t.Fatalf("label=no_balance: balance = %.2f, want 2.0", tok.Balance)

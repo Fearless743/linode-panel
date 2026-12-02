@@ -15,7 +15,11 @@
 //	func (c *Client) AttachAllowAllFirewall(ctx context.Context, region string, linodeID int) error
 package linode
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+)
 
 // Instance is a Linode instance; subset returned by
 // GET /v4/linode/instances and GET /v4/linode/instances/{id}.
@@ -83,10 +87,60 @@ func (i InstanceIPs) SLAACv6() string { return i.IPv6.SLAAC.Address }
 // Account mirrors the subset of GET /v4/account used by the panel.
 // Balance is the current amount owed (positive = amount due).
 type Account struct {
-	Balance           float64 `json:"balance"`            // 当前欠费(正数=欠款)
-	BalanceUninvoiced float64 `json:"balance_uninvoiced"` // 未出账金额
-	Company           string  `json:"company"`
-	Email             string  `json:"email"`
+	Balance           float64     `json:"balance"`            // 当前欠费(正数=欠款)
+	BalanceUninvoiced float64     `json:"balance_uninvoiced"` // 未出账金额
+	Company           string      `json:"company"`
+	Email             string      `json:"email"`
+	ActivePromotions  []Promotion `json:"active_promotions"` // 赠金（促销抵扣）列表
+}
+
+// Promotion 是一条 Linode 促销赠金（active_promotions 中的一项）。
+// CreditRemaining 是该促销剩余赠金总额（美元），判定余额不足时用来抵扣欠款。
+type Promotion struct {
+	Summary                  string  // 促销摘要
+	Description              string  // 促销说明
+	CreditRemaining          float64 // 剩余赠金总额
+	ThisMonthCreditRemaining float64 // 本月剩余赠金
+	CreditMonthlyCap         float64 // 每月可抵扣上限
+	ExpireDate               string  // 赠金过期时间
+	ServiceType              string  // 适用服务（all=全部）
+}
+
+// UnmarshalJSON 解析 active_promotions 项：Linode API 把金额字段返回为
+// 字符串（如 "50.00"），这里统一转成 float64。
+func (p *Promotion) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Summary                  string `json:"summary"`
+		Description              string `json:"description"`
+		CreditRemaining          string `json:"credit_remaining"`
+		ThisMonthCreditRemaining string `json:"this_month_credit_remaining"`
+		CreditMonthlyCap         string `json:"credit_monthly_cap"`
+		ExpireDate               string `json:"expire_dt"`
+		ServiceType              string `json:"service_type"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Summary = raw.Summary
+	p.Description = raw.Description
+	p.CreditRemaining = parsePromotionAmount(raw.CreditRemaining)
+	p.ThisMonthCreditRemaining = parsePromotionAmount(raw.ThisMonthCreditRemaining)
+	p.CreditMonthlyCap = parsePromotionAmount(raw.CreditMonthlyCap)
+	p.ExpireDate = raw.ExpireDate
+	p.ServiceType = raw.ServiceType
+	return nil
+}
+
+// parsePromotionAmount 把 API 返回的金额字符串转成 float64；空串/非法值按 0。
+func parsePromotionAmount(s string) float64 {
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }
 
 // APIError is a non-2xx Linode API response.

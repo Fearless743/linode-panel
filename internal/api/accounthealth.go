@@ -31,11 +31,21 @@ func (s *Server) probeAccountHealth(ctx context.Context, pat string) (status str
 // AccountHealth 是一次账号探测的完整结果：状态 + 中文说明 + 余额数字。
 // 状态取值同 Health* 常量；探测失败（无法判断账号状态）时 status = HealthError。
 type AccountHealth struct {
-	Status    string  // HealthOK|HealthNoBalance|HealthBanned|HealthError
-	Detail    string  // 可读中文说明
-	Balance   float64 // 当前欠费（正数=欠款）；探测失败时 0
-	Unbilled  float64 // 未出账金额；探测失败时 0
-	CheckedAt string  // RFC3339 时间戳
+	Status          string  // HealthOK|HealthNoBalance|HealthBanned|HealthError
+	Detail          string  // 可读中文说明
+	Balance         float64 // 当前欠费（正数=欠款）；探测失败时 0
+	Unbilled        float64 // 未出账金额；探测失败时 0
+	CreditRemaining float64 // 赠金余额（active_promotions 剩余总额）；探测失败时 0
+	CheckedAt       string  // RFC3339 时间戳
+}
+
+// totalCreditRemaining 汇总所有促销的剩余赠金总额。
+func totalCreditRemaining(promos []linode.Promotion) float64 {
+	var sum float64
+	for _, p := range promos {
+		sum += p.CreditRemaining
+	}
+	return sum
 }
 
 // probeAccountHealthFull 探测账号完整信息（状态、详情、余额数字）。
@@ -60,12 +70,13 @@ func (s *Server) probeAccountHealthFull(ctx context.Context, pat string) Account
 	}
 	h.Balance = acct.Balance
 	h.Unbilled = acct.BalanceUninvoiced
-	if BalanceExhausted(acct.Balance, acct.BalanceUninvoiced, DefaultBalanceThreshold) {
+	h.CreditRemaining = totalCreditRemaining(acct.ActivePromotions)
+	if BalanceExhausted(acct.Balance, acct.BalanceUninvoiced, h.CreditRemaining, DefaultBalanceThreshold) {
 		h.Status = HealthNoBalance
-		h.Detail = fmt.Sprintf("余额不足：欠款 %.2f，未出账 %.2f", acct.Balance, acct.BalanceUninvoiced)
+		h.Detail = fmt.Sprintf("余额不足：欠款 %.2f，未出账 %.2f，赠金 %.2f", acct.Balance, acct.BalanceUninvoiced, h.CreditRemaining)
 	} else {
 		h.Status = HealthOK
-		h.Detail = fmt.Sprintf("余额正常：欠款 %.2f，未出账 %.2f", acct.Balance, acct.BalanceUninvoiced)
+		h.Detail = fmt.Sprintf("余额正常：欠款 %.2f，未出账 %.2f，赠金 %.2f", acct.Balance, acct.BalanceUninvoiced, h.CreditRemaining)
 	}
 	return h
 }
@@ -75,7 +86,7 @@ func (s *Server) probeAccountHealthFull(ctx context.Context, pat string) Account
 // 判定顺序：
 //  1. GetAccount 出错：ClassifyAccountError 能归类则返回该状态（封号/余额不足），
 //     否则视为「检测本身失败」返回 HealthError。
-//  2. 成功：余额（欠款或未出账）超过阈值即 HealthNoBalance。
+//  2. 成功：欠款 + 未出账 - 赠金 超过阈值即 HealthNoBalance（赠金可抵扣欠款）。
 //  3. 否则 HealthOK。
 func (s *Server) probeAccountHealthWith(ctx context.Context, p accountHealthProber) (status, detail string) {
 	return probeAccountHealthWith(p, ctx)
@@ -93,10 +104,11 @@ func probeAccountHealthWith(p accountHealthProber, ctx context.Context) (status,
 		}
 		return HealthError, "查询账号失败: " + err.Error()
 	}
-	if BalanceExhausted(acct.Balance, acct.BalanceUninvoiced, DefaultBalanceThreshold) {
-		return HealthNoBalance, fmt.Sprintf("余额不足：欠款 %.2f，未出账 %.2f", acct.Balance, acct.BalanceUninvoiced)
+	credit := totalCreditRemaining(acct.ActivePromotions)
+	if BalanceExhausted(acct.Balance, acct.BalanceUninvoiced, credit, DefaultBalanceThreshold) {
+		return HealthNoBalance, fmt.Sprintf("余额不足：欠款 %.2f，未出账 %.2f，赠金 %.2f", acct.Balance, acct.BalanceUninvoiced, credit)
 	}
-	return HealthOK, fmt.Sprintf("余额正常：欠款 %.2f，未出账 %.2f", acct.Balance, acct.BalanceUninvoiced)
+	return HealthOK, fmt.Sprintf("余额正常：欠款 %.2f，未出账 %.2f，赠金 %.2f", acct.Balance, acct.BalanceUninvoiced, credit)
 }
 
 const DefaultBalanceThreshold = 0.0
@@ -130,8 +142,11 @@ func containsAny(s string, keywords ...string) bool {
 	return false
 }
 
-func BalanceExhausted(balance, uninvoiced, threshold float64) bool {
-	return balance > threshold || uninvoiced > threshold
+// BalanceExhausted 判定「余额不足」：欠款 + 未出账 - 赠金 超过阈值才算不足。
+// 赠金（active_promotions 的 credit_remaining）可抵扣欠款，赠金够覆盖欠款时
+// 账号不会马上被暂停，不应误判为余额不足。
+func BalanceExhausted(balance, uninvoiced, credit, threshold float64) bool {
+	return balance+uninvoiced-credit > threshold
 }
 
 const (

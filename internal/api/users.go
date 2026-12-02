@@ -35,7 +35,8 @@ type groupJSON struct {
 //   - health_detail：可读中文说明（含余额数字）；
 //   - health_checked_at：本次探测时间（RFC3339）。
 //
-// balance / balance_uninvoiced 仅探测成功时返回（float64，正数=欠款）。
+// balance / balance_uninvoiced / credit_remaining 仅探测成功时返回
+// （float64，正数=欠款；credit_remaining 为赠金余额）。
 type tokenJSON struct {
 	ID                int     `json:"id"`
 	Label             string  `json:"label"`
@@ -47,6 +48,7 @@ type tokenJSON struct {
 	HealthCheckedAt   string  `json:"health_checked_at,omitempty"`
 	Balance           float64 `json:"balance,omitempty"`
 	BalanceUninvoiced float64 `json:"balance_uninvoiced,omitempty"`
+	CreditRemaining   float64 `json:"credit_remaining,omitempty"`
 }
 
 // handleListUsers returns all users with their group name and PAT count.

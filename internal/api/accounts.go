@@ -50,6 +50,7 @@ func (s *Server) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
 			js.HealthCheckedAt = h.CheckedAt
 			js.Balance = h.Balance
 			js.BalanceUninvoiced = h.Unbilled
+			js.CreditRemaining = h.CreditRemaining
 		}(i, t)
 	}
 	wg.Wait()
