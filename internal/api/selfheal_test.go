@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"linode-panel/internal/linode"
 	"linode-panel/internal/store"
@@ -132,5 +133,45 @@ func TestSelfHealRebuildCheckUsesAccountPort(t *testing.T) {
 	m.checkInstance(context.Background(), cfg, cfg.Instances[0])
 	if gotPort != 8443 {
 		t.Fatalf("probed port = %d, want configured account port 8443", gotPort)
+	}
+}
+
+// TestSelfHealMonitorWiresCheckFn 回归：生产路径（StartSelfHealMonitor → NewSelfHealMonitor）
+// 创建的监测器必须已接线 checkFn，否则 checkInstance 首次探测即空指针 panic。
+func TestSelfHealMonitorWiresCheckFn(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/linode/instances/10" {
+			_, _ = w.Write([]byte(`{"id":10,"status":"running","ipv4":["1.2.3.4"]}`))
+			return
+		}
+		if r.URL.Path == "/ipcheck" {
+			_, _ = w.Write([]byte(`{"code":1,"message":"ok","data":{"ping":true,"tcp":true}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errors":[{"reason":"not found"}]}`))
+	}))
+	defer ts.Close()
+
+	srv, _ := newSelfHealServer(t)
+	srv.APIBase = ts.URL
+	tok := srv.Store.TokensOf(aliceID)[0]
+	if err := srv.Store.CacheInstances(tok.ID, []linode.Instance{{ID: 10, Label: "web"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Store.SetSelfHeal(store.SelfHeal{
+		TokenID: tok.ID, UserID: aliceID, Mode: store.SelfHealRebuild, Enabled: true,
+		Port: 22, Threshold: 3, IntervalSec: 60,
+	}, ""); err != nil {
+		t.Fatalf("SetSelfHeal: %v", err)
+	}
+
+	m := NewSelfHealMonitor(srv, ts.URL+"/ipcheck", time.Minute,
+		slog.New(slog.DiscardHandler), &http.Client{Timeout: 5 * time.Second})
+	m.tickOnce(context.Background()) // 修复前：checkFn 为 nil，此处 panic
+
+	st := srv.Store.SelfHealOf(tok.ID)
+	if st.Instances[0].LastStatus != "ok" {
+		t.Fatalf("实例状态 = %q, want ok（探测应经接线后的 checkFn 完成）", st.Instances[0].LastStatus)
 	}
 }

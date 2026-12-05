@@ -48,7 +48,9 @@ type SelfHealMonitor struct {
 }
 
 func NewSelfHealMonitor(srv *Server, checkAPI string, tick time.Duration, log *slog.Logger, client *http.Client) *SelfHealMonitor {
-	return &SelfHealMonitor{srv: srv, checkAPI: checkAPI, tick: tick, log: log, client: client}
+	m := &SelfHealMonitor{srv: srv, checkAPI: checkAPI, tick: tick, log: log, client: client}
+	m.checkFn = m.apiBlockCheck
+	return m
 }
 
 func (m *SelfHealMonitor) Run(ctx context.Context) {
