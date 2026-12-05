@@ -7,24 +7,19 @@ const (
 	SelfHealRebuild = "rebuild"
 )
 
+// SelfHeal 是单实例的被墙自愈配置 + 运行时状态（实例级，按 vultr-panel 设计）。
 type SelfHeal struct {
-	TokenID          int                `json:"token_id"`
-	UserID           int                `json:"user_id"`
-	Mode             string             `json:"mode"`
-	Enabled          bool               `json:"enabled"`
-	Port             int                `json:"port"`
-	Threshold        int                `json:"threshold"`
-	IntervalSec      int                `json:"interval_seconds"`
-	MaxRebuildPerDay int                `json:"max_rebuild_per_day"`
-	Script           string             `json:"script"`
-	HasRootPass      bool               `json:"has_root_password"`
-	Instances        []SelfHealInstance `json:"instances,omitempty"`
-	UpdatedAt        string             `json:"updated_at"`
-}
-
-type SelfHealInstance struct {
 	CacheID       int    `json:"-"`
-	InstanceID    int    `json:"instance_id"`
+	InstanceID       int    `json:"instance_id"`
+	UserID           int    `json:"user_id"`
+	TokenID          int    `json:"token_id"`
+	Mode             string `json:"mode"`
+	Enabled          bool   `json:"enabled"`
+	Port             int    `json:"port"`
+	Threshold        int    `json:"threshold"`
+	IntervalSec      int    `json:"interval_seconds"`
+	MaxRebuildPerDay int    `json:"max_rebuild_per_day"`
+
 	FailCount     int    `json:"fail_count"`
 	LastStatus    string `json:"last_status"`
 	LastDetail    string `json:"last_detail"`
@@ -34,6 +29,7 @@ type SelfHealInstance struct {
 	RebuildsToday int    `json:"rebuilds_today"`
 	RebuildDay    string `json:"rebuild_day"`
 	LastTaskID    string `json:"last_task_id"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 func normalizeMode(mode string) string {
@@ -43,81 +39,94 @@ func normalizeMode(mode string) string {
 	return SelfHealOff
 }
 
-func (s *Store) SelfHealOf(tokenID int) SelfHeal {
+// SelfHealOf 返回单实例的自愈配置（未配置时 Mode=off）。
+func (s *Store) SelfHealOf(instanceID int) (SelfHeal, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row := s.accountConfig[tokenID]
-	if row == nil {
-		return SelfHeal{TokenID: tokenID, Mode: SelfHealOff}
+	cacheID, ok, err := s.cacheIDForInstanceLocked(instanceID, false)
+	if err != nil || !ok {
+		return SelfHeal{}, false
 	}
-	c := SelfHeal{
-		TokenID: tokenID, UserID: row.UserID,
-		Script: row.Script, HasRootPass: row.HasPassword != 0,
-		Mode:    normalizeMode(row.HealMode),
-		Enabled: row.AutoEnabled != 0,
-		Port:    row.AutoPort, Threshold: row.AutoThreshold,
-		IntervalSec: row.AutoInterval, MaxRebuildPerDay: row.MaxRebuildPerDay,
-		UpdatedAt: row.UpdatedAt,
+	cfg := s.instanceConfig[cacheID]
+	if cfg == nil || cfg.HealMode != SelfHealRebuild {
+		return SelfHeal{}, false
 	}
-	if c.Mode == SelfHealRebuild {
-		c.Instances = s.selfHealInstancesLocked(tokenID)
-	}
-	return c
+	return s.selfHealFromConfigLocked(cfg), true
 }
 
+// SelfHealsOf 返回某 token 下所有配置了自愈的实例。
+func (s *Store) SelfHealsOf(tokenID int) []SelfHeal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []SelfHeal
+	for _, cfg := range s.instanceConfig {
+		if cfg.HealMode != SelfHealRebuild || cfg.TokenID != tokenID {
+			continue
+		}
+		out = append(out, s.selfHealFromConfigLocked(cfg))
+	}
+	return out
+}
+
+// SelfHeals 返回全部自愈配置（供列表页）。
 func (s *Store) SelfHeals() []SelfHeal {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []SelfHeal
-	for _, row := range s.accountConfig {
-		if row.HealMode != SelfHealRebuild {
+	for _, cfg := range s.instanceConfig {
+		if cfg.HealMode != SelfHealRebuild {
 			continue
 		}
-		c := SelfHeal{
-			TokenID: row.TokenID, UserID: row.UserID,
-			Script: row.Script, HasRootPass: row.HasPassword != 0,
-			Mode:    SelfHealRebuild,
-			Enabled: row.AutoEnabled != 0,
-			Port:    row.AutoPort, Threshold: row.AutoThreshold,
-			IntervalSec: row.AutoInterval, MaxRebuildPerDay: row.MaxRebuildPerDay,
-			UpdatedAt: row.UpdatedAt,
-		}
-		c.Instances = s.selfHealInstancesLocked(row.TokenID)
-		out = append(out, c)
+		out = append(out, s.selfHealFromConfigLocked(cfg))
 	}
 	return out
 }
 
-func (s *Store) selfHealInstancesLocked(tokenID int) []SelfHealInstance {
-	var out []SelfHealInstance
+func (s *Store) selfHealFromConfigLocked(cfg *InstanceConfigRow) SelfHeal {
+	c := SelfHeal{
+		CacheID:          cfg.CacheID,
+		InstanceID:       0,
+		UserID:           cfg.UserID,
+		TokenID:          cfg.TokenID,
+		Mode:             normalizeMode(cfg.HealMode),
+		Enabled:          cfg.Enabled != 0,
+		Port:             cfg.Port,
+		Threshold:        cfg.Threshold,
+		IntervalSec:      cfg.IntervalSec,
+		MaxRebuildPerDay: cfg.MaxRebuildPerDay,
+		FailCount:        cfg.FailCount,
+		LastStatus:       cfg.LastStatus,
+		LastDetail:       cfg.LastDetail,
+		LastCheckAt:      cfg.LastCheckAt,
+		LastBlockedAt:    cfg.LastBlockedAt,
+		LastActionAt:     cfg.LastActionAt,
+		RebuildsToday:    cfg.RebuildsToday,
+		RebuildDay:       cfg.RebuildDay,
+		LastTaskID:       cfg.LastTaskID,
+		UpdatedAt:        cfg.UpdatedAt,
+	}
 	for _, r := range s.instanceCache {
-		if r.TokenID != tokenID || r.Alive == 0 {
-			continue
+		if r.CacheID == cfg.CacheID {
+			c.InstanceID = r.InstanceID
+			break
 		}
-		inst := SelfHealInstance{CacheID: r.CacheID, InstanceID: r.InstanceID}
-		if cfg := s.instanceConfig[r.CacheID]; cfg != nil {
-			inst.FailCount = cfg.FailCount
-			inst.LastStatus = cfg.LastStatus
-			inst.LastDetail = cfg.LastDetail
-			inst.LastCheckAt = cfg.LastCheckAt
-			inst.LastBlockedAt = cfg.LastBlockedAt
-			inst.LastActionAt = cfg.LastActionAt
-			inst.RebuildsToday = cfg.RebuildsToday
-			inst.RebuildDay = cfg.RebuildDay
-			inst.LastTaskID = cfg.LastTaskID
-		}
-		out = append(out, inst)
 	}
-	return out
+	return c
 }
 
-func (s *Store) SetSelfHeal(c SelfHeal, rootPassword string) error {
+// SetInstanceSelfHeal 创建或更新单实例的自愈配置。
+func (s *Store) SetInstanceSelfHeal(instanceID int, c SelfHeal, rootPassword string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.ensureAccountRowLocked(c.TokenID, c.UserID); err != nil {
+	cacheID, _, err := s.cacheIDForInstanceLocked(instanceID, true)
+	if err != nil {
 		return err
 	}
-	row := s.accountConfig[c.TokenID]
+	row := s.instanceConfig[cacheID]
+	if row == nil {
+		row = &InstanceConfigRow{CacheID: cacheID}
+		s.instanceConfig[cacheID] = row
+	}
 	mode := normalizeMode(c.Mode)
 	if c.Port <= 0 {
 		c.Port = 22
@@ -135,22 +144,30 @@ func (s *Store) SetSelfHeal(c SelfHeal, rootPassword string) error {
 		c.MaxRebuildPerDay = 20
 	}
 	row.HealMode = mode
-	row.AutoEnabled = boolToInt(c.Enabled && mode != SelfHealOff)
-	row.AutoPort = c.Port
-	row.AutoThreshold = c.Threshold
-	row.AutoInterval = c.IntervalSec
+	row.Enabled = boolToInt(c.Enabled && mode != SelfHealOff)
+	row.Port = c.Port
+	row.Threshold = c.Threshold
+	row.IntervalSec = c.IntervalSec
 	row.MaxRebuildPerDay = c.MaxRebuildPerDay
-	row.HasAuto = boolToInt(mode == SelfHealRebuild)
-	if c.Script != "" {
-		row.Script = c.Script
-		row.HasScript = 1
+	// token/user 归属
+	for _, r := range s.instanceCache {
+		if r.CacheID == cacheID && r.TokenID != 0 {
+			row.TokenID = r.TokenID
+			break
+		}
+	}
+	if row.TokenID == 0 {
+		row.TokenID = c.TokenID
+	}
+	if row.UserID == 0 {
+		row.UserID = c.UserID
 	}
 	if rootPassword != "" {
 		enc, err := s.encryptSecret(rootPassword)
 		if err != nil {
 			return err
 		}
-		row.RootPassword = enc
+		row.Password = enc
 		row.HasPassword = 1
 	}
 	row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -158,16 +175,19 @@ func (s *Store) SetSelfHeal(c SelfHeal, rootPassword string) error {
 	return nil
 }
 
-func (s *Store) DeleteSelfHeal(tokenID int) error {
+// DeleteInstanceSelfHeal 关闭单实例的自愈配置（mode=off）。
+func (s *Store) DeleteInstanceSelfHeal(instanceID int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row := s.accountConfig[tokenID]
-	if row != nil {
-		row.HealMode = SelfHealOff
-		row.AutoEnabled = 0
-		row.HasAuto = 0
-		row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	cacheID, ok, err := s.cacheIDForInstanceLocked(instanceID, false)
+	if err != nil || !ok {
+		return err
 	}
-	_ = s.saveLocked()
+	if row := s.instanceConfig[cacheID]; row != nil {
+		row.HealMode = SelfHealOff
+		row.Enabled = 0
+		row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		_ = s.saveLocked()
+	}
 	return nil
 }

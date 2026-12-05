@@ -178,11 +178,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/account/instances", s.requireAuth(store.PermPower, s.handleCreateInstance))
 
 	// 账号级「被墙自愈」统一配置（自动换 IP）。
-	mux.HandleFunc("GET /api/account/self-heal", s.requireAuth("", s.handleListSelfHeal))
-	mux.HandleFunc("GET /api/account/self-heal/{tid}", s.requireAuth("", s.handleGetSelfHeal))
-	mux.HandleFunc("PUT /api/account/self-heal/{tid}", s.requireAuth("", s.handlePutSelfHeal))
-	mux.HandleFunc("DELETE /api/account/self-heal/{tid}", s.requireAuth("", s.handleDeleteSelfHeal))
-	mux.HandleFunc("POST /api/account/self-heal/{tid}/check", s.requireAuth("", s.handleCheckSelfHeal))
+	mux.HandleFunc("GET /api/account-config/{tid}", s.requireAuth("", s.handleGetAccountConfig))
+	mux.HandleFunc("PUT /api/account-config/{tid}", s.requireAuth("", s.handlePutAccountConfig))
+	mux.HandleFunc("GET /api/self-heal", s.requireAuth("", s.handleListSelfHeal))
+	mux.HandleFunc("GET /api/instances/{id}/self-heal", s.requireAuth("", s.handleGetSelfHeal))
+	mux.HandleFunc("PUT /api/instances/{id}/self-heal", s.requireAuth("", s.handlePutSelfHeal))
+	mux.HandleFunc("DELETE /api/instances/{id}/self-heal", s.requireAuth("", s.handleDeleteSelfHeal))
+	mux.HandleFunc("POST /api/instances/{id}/self-heal/check", s.requireAuth("", s.handleCheckSelfHeal))
 
 	// 统一迁移：单个实例或整个账号，按 scope 区分。
 	mux.HandleFunc("POST /api/migrate", s.requireAuth("", s.handleMigrate))

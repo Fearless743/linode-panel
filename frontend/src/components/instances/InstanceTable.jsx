@@ -33,6 +33,7 @@ export default function InstanceTable({
   onAction,
   onRebuild,
   onMigrate,
+  onSelfHeal,
   onRefreshGroup,
   onDelete,
   refreshingKey,
@@ -89,6 +90,7 @@ export default function InstanceTable({
                   onAction={onAction}
                   onRebuild={onRebuild}
                   onMigrate={onMigrate}
+                  onSelfHeal={onSelfHeal}
                   onDelete={onDelete}
                 />
               ))}

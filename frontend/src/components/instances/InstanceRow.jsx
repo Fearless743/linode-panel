@@ -14,6 +14,7 @@ export default function InstanceRow({
   onAction,
   onRebuild,
   onMigrate,
+  onSelfHeal,
   onDelete,
 }) {
   const missing = inst.missing === true;
@@ -99,6 +100,21 @@ export default function InstanceRow({
           </button>
         );
       }
+    }
+    // 「自愈设置」按钮：实例级被墙自愈（自动换 IP，缺失实例不适用）
+    if (canPower && !missing) {
+      buttons.push(
+        <button
+          key="self-heal"
+          className="action-btn"
+          type="button"
+          disabled={busy}
+          title="被墙自愈：连续探测失败后自动删机重建换 IP"
+          onClick={() => onSelfHeal(inst)}
+        >
+          自愈设置
+        </button>
+      );
     }
     // 「删除」按钮：需 power 权限；过渡态（操作进行中）禁用，避免误删。
     // 对不可用实例，删除只会清理面板中的缓存记录及其配置。

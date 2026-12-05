@@ -248,15 +248,13 @@ func (s *Server) migrateAccount(w http.ResponseWriter, r *http.Request, req migr
 		}
 	}
 
-	// 统一自愈配置随账号迁移：源有、目标无时复制。
-	srcHeal := s.Store.SelfHealOf(req.SourceTokenID)
-	if srcHeal.Mode != store.SelfHealOff {
-		dstHeal := s.Store.SelfHealOf(req.TargetTokenID)
-		if dstHeal.Mode == store.SelfHealOff {
-			nh := srcHeal
+	// 自愈配置随实例迁移：源实例有自愈时，目标新实例复制同样配置。
+	for _, sh := range s.Store.SelfHealsOf(req.SourceTokenID) {
+		if sh.Enabled && idMap[sh.InstanceID] > 0 {
+			nh := sh
+			nh.InstanceID = idMap[sh.InstanceID]
 			nh.TokenID, nh.UserID = req.TargetTokenID, user.ID
-			pass, _ := s.Store.AccountRootPassword(req.SourceTokenID)
-			_ = s.Store.SetSelfHeal(nh, pass)
+			_ = s.Store.SetInstanceSelfHeal(nh.InstanceID, nh, "")
 		}
 	}
 	// Agent 绑定：目标未绑定时继承源。

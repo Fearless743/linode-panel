@@ -19,6 +19,7 @@ import ActionModal from "../components/instances/ActionModal";
 import RebuildModal from "../components/instances/RebuildModal";
 import CreateInstanceModal from "../components/instances/CreateInstanceModal";
 import MigrateModal from "../components/MigrateModal";
+import InstanceSelfHealModal from "../components/instances/InstanceSelfHealModal";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 
 export default function Instances() {
@@ -32,6 +33,7 @@ export default function Instances() {
   const [actionModal, setActionModal] = useState(null); // { inst, action }
   const [rebuildModal, setRebuildModal] = useState(null); // inst
   const [migrateModal, setMigrateModal] = useState(null); // inst
+  const [selfHealModal, setSelfHealModal] = useState(null); // inst
   const [deleteModal, setDeleteModal] = useState(null); // inst
   const [tokens, setTokens] = useState([]); // 已绑定账号（PAT），用于创建实例
   const [createOpen, setCreateOpen] = useState(false); // 创建实例模态框
@@ -341,6 +343,7 @@ export default function Instances() {
           onAction={(inst, action) => setActionModal({ inst, action })}
           onRebuild={(inst) => setRebuildModal(inst)}
           onMigrate={(inst) => setMigrateModal(inst)}
+          onSelfHeal={(inst) => setSelfHealModal(inst)}
           onRefreshGroup={refreshGroup}
           refreshingKey={refreshingKey}
           onDelete={(inst) => setDeleteModal(inst)}
@@ -364,6 +367,13 @@ export default function Instances() {
           boundAgentName={boundAgentNameOf(rebuildModal.token_id)}
           onClose={() => setRebuildModal(null)}
           onConfirm={confirmRebuild}
+        />
+      )}
+      {selfHealModal && (
+        <InstanceSelfHealModal
+          instance={selfHealModal}
+          onClose={() => setSelfHealModal(null)}
+          onSaved={refreshInstances}
         />
       )}
       {migrateModal && (

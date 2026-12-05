@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch, listAccountAgents, updateAccountToken, listSelfHeal, listInstances } from "../api";
+import { apiFetch, listAccountAgents, updateAccountToken, listInstances } from "../api";
 import AddTokenModal from "../components/accounts/AddTokenModal";
 import AccountConfigModal from "../components/accounts/AccountConfigModal";
 import MigrateModal from "../components/MigrateModal";
@@ -20,17 +20,7 @@ export default function Accounts() {
   const [editToken, setEditToken] = useState(null); // token object to edit, null = closed
   const [configToken, setConfigToken] = useState(null); // 账号级配置弹窗的账号
   const [migrateOpen, setMigrateOpen] = useState(false);
-  const [selfHealList, setSelfHealList] = useState([]);
   const [allInstances, setAllInstances] = useState([]);
-
-  const loadSelfHeal = useCallback(async () => {
-    try {
-      const data = await listSelfHeal();
-      setSelfHealList(Array.isArray(data.self_heal) ? data.self_heal : []);
-    } catch {
-      setSelfHealList([]);
-    }
-  }, []);
 
   const loadAllInstances = useCallback(async () => {
     try {
@@ -40,10 +30,6 @@ export default function Accounts() {
       setAllInstances([]);
     }
   }, []);
-
-  function selfHealOf(tokenId) {
-    return selfHealList.find((d) => d.token_id === tokenId) || null;
-  }
 
   function instancesOf(tokenId) {
     return allInstances.filter((i) => i.token_id === tokenId && !i.missing);
@@ -193,14 +179,12 @@ export default function Accounts() {
                 <th>名称</th>
                 <th>Token</th>
                 <th>余额 / 状态</th>
-                <th>被墙自愈</th>
                 <th>执行 Agent</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {tokens.map((t) => {
-                const sh = selfHealOf(t.id);
                 return (
                 <tr key={t.id}>
                   <td>{t.label || "（未命名）"}</td>
@@ -209,16 +193,9 @@ export default function Accounts() {
                     <AccountHealthCell token={t} />
                   </td>
                   <td>
-                    {sh && sh.enabled ? (
-                      <span title={sh.last_detail || sh.last_status || ""}>
-                        自动换 IP
-                      </span>
-                    ) : (
-                      <span className="agent-unbound">关闭</span>
-                    )}
                     <div className="actions" style={{ marginTop: 4 }}>
                       <button className="action-btn" type="button" onClick={() => setConfigToken(t)}>
-                        自愈设置
+                        账号默认配置
                       </button>
                     </div>
                   </td>
@@ -281,7 +258,6 @@ export default function Accounts() {
       {configToken && (
         <AccountConfigModal
           token={configToken}
-          instances={instancesOf(configToken.id)}
           onClose={() => setConfigToken(null)}
           onSaved={() => {
             loadSelfHeal();

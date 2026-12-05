@@ -77,7 +77,7 @@ func (m *SelfHealMonitor) tickOnce(ctx context.Context) {
 	if len(cfgs) == 0 {
 		return
 	}
-	// 各实例的探测相互独立（CheckOne 只碰自己的配置），用有界并发并行探测：
+	// 各实例的探测相互独立，用有界并发并行探测：
 	// 串行时一轮 tick = N × (API 调用 + 探测)，实例多时一轮要几十秒。
 	sem := make(chan struct{}, selfHealProbeConcurrency)
 	var wg sync.WaitGroup
@@ -87,12 +87,10 @@ func (m *SelfHealMonitor) tickOnce(ctx context.Context) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			for _, inst := range cfg.Instances {
-				if ctx.Err() != nil {
-					return
-				}
-				m.checkInstance(ctx, cfg, inst)
+			if ctx.Err() != nil {
+				return
 			}
+			m.checkInstance(ctx, cfg)
 		}(cfg)
 	}
 	wg.Wait()
@@ -100,16 +98,16 @@ func (m *SelfHealMonitor) tickOnce(ctx context.Context) {
 
 func (m *SelfHealMonitor) now() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// dueInstance 判断单个实例是否到了探测时间（间隔 + 重建冷却）。
-func (m *SelfHealMonitor) dueInstance(inst store.SelfHealInstance, intervalSec int) bool {
-	if inst.LastCheckAt == "" {
+// dueInstance 判断实例是否到了探测时间（间隔 + 重建冷却）。
+func (m *SelfHealMonitor) dueInstance(cfg store.SelfHeal) bool {
+	if cfg.LastCheckAt == "" {
 		return true
 	}
-	last, err := time.Parse(time.RFC3339, inst.LastCheckAt)
+	last, err := time.Parse(time.RFC3339, cfg.LastCheckAt)
 	if err != nil {
 		return true
 	}
-	gap := time.Duration(intervalSec) * time.Second
+	gap := time.Duration(cfg.IntervalSec) * time.Second
 	if gap <= 0 {
 		gap = DefaultSelfHealInterval
 	}
@@ -117,8 +115,8 @@ func (m *SelfHealMonitor) dueInstance(inst store.SelfHealInstance, intervalSec i
 		return false
 	}
 	// 重建冷却期：触发重建后 15 分钟内不再探测。
-	if inst.LastActionAt != "" {
-		if actionAt, err := time.Parse(time.RFC3339, inst.LastActionAt); err == nil &&
+	if cfg.LastActionAt != "" {
+		if actionAt, err := time.Parse(time.RFC3339, cfg.LastActionAt); err == nil &&
 			time.Since(actionAt) < rebuildCooldown {
 			return false
 		}
@@ -127,13 +125,13 @@ func (m *SelfHealMonitor) dueInstance(inst store.SelfHealInstance, intervalSec i
 }
 
 // checkInstance 探测一台实例，达到阈值且未超每日上限则触发重建。
-func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal, inst store.SelfHealInstance) {
-	id := inst.InstanceID
-	if !m.dueInstance(inst, cfg.IntervalSec) {
+func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal) {
+	id := cfg.InstanceID
+	if !m.dueInstance(cfg) {
 		return
 	}
 	if m.srv.Tasks != nil && m.srv.Tasks.Busy(id) {
-		_ = m.srv.Store.UpdateAutoRebuildState(id, inst.FailCount, "rebuilding",
+		_ = m.srv.Store.UpdateAutoRebuildState(id, cfg.FailCount, "rebuilding",
 			"重建任务进行中，跳过检测", m.now(), "", "", 0, "", "")
 		return
 	}
@@ -151,11 +149,11 @@ func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal,
 			return
 		}
 		m.log.Warn("自愈: 读取实例失败", "instance_id", id, "error", err)
-		_ = m.srv.Store.UpdateAutoRebuildState(id, inst.FailCount, "error", "读取实例失败: "+err.Error(), m.now(), "", "", 0, "", "")
+		_ = m.srv.Store.UpdateAutoRebuildState(id, cfg.FailCount, "error", "读取实例失败: "+err.Error(), m.now(), "", "", 0, "", "")
 		return
 	}
 	if cur.Status != "running" {
-		_ = m.srv.Store.UpdateAutoRebuildState(id, inst.FailCount, "idle",
+		_ = m.srv.Store.UpdateAutoRebuildState(id, cfg.FailCount, "idle",
 			"实例未运行（"+cur.Status+"），跳过检测", m.now(), "", "", 0, "", "")
 		return
 	}
@@ -164,7 +162,7 @@ func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal,
 		ip = cur.IPv4[0]
 	}
 	if ip == "" {
-		_ = m.srv.Store.UpdateAutoRebuildState(id, inst.FailCount, "idle", "实例没有公网 IPv4，跳过检测", m.now(), "", "", 0, "", "")
+		_ = m.srv.Store.UpdateAutoRebuildState(id, cfg.FailCount, "idle", "实例没有公网 IPv4，跳过检测", m.now(), "", "", 0, "", "")
 		return
 	}
 	port := cfg.Port
@@ -176,21 +174,21 @@ func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal,
 	case res.err != nil:
 		// 探测接口自身不可达（网络层失败）：不计入失败次数，避免误判导致误删机。
 		m.log.Warn("自愈: 检测出错（不计入失败）", "instance_id", id, "ip", ip, "port", port, "error", res.err)
-		_ = m.srv.Store.UpdateAutoRebuildState(id, inst.FailCount, "error", "检测出错: "+res.err.Error(), m.now(), "", "", 0, "", "")
+		_ = m.srv.Store.UpdateAutoRebuildState(id, cfg.FailCount, "error", "检测出错: "+res.err.Error(), m.now(), "", "", 0, "", "")
 	case res.blocked:
-		fails := inst.FailCount + 1
+		fails := cfg.FailCount + 1
 		threshold := cfg.Threshold
 		if threshold <= 0 {
 			threshold = DefaultSelfHealThreshold
 		}
 		m.log.Info("自愈: 疑似被墙", "instance_id", id, "ip", ip, "port", port, "fails", fails, "threshold", threshold)
 		if fails >= threshold {
-			m.triggerRebuild(ctx, cfg, inst, ip, res.detail, fails)
+			m.triggerRebuild(ctx, cfg, ip, res.detail, fails)
 			return
 		}
 		_ = m.srv.Store.UpdateAutoRebuildState(id, fails, "blocked", res.detail, m.now(), "", "", 0, "", "")
 	default:
-		if inst.FailCount > 0 {
+		if cfg.FailCount > 0 {
 			m.log.Info("自愈: 恢复正常", "instance_id", id, "ip", ip, "port", port)
 		}
 		_ = m.srv.Store.UpdateAutoRebuildState(id, 0, "ok", res.detail, m.now(), "", "", 0, "", "")
@@ -199,12 +197,12 @@ func (m *SelfHealMonitor) checkInstance(ctx context.Context, cfg store.SelfHeal,
 
 // triggerRebuild 达到阈值后触发删机重建换 IP。重建前检查每日上限：
 // 换 IP = 删机重建，只有 DELETE 停计费，没有上限会导致费用失控。
-func (m *SelfHealMonitor) triggerRebuild(ctx context.Context, cfg store.SelfHeal, inst store.SelfHealInstance, ip, detail string, fails int) {
-	id := inst.InstanceID
+func (m *SelfHealMonitor) triggerRebuild(ctx context.Context, cfg store.SelfHeal, ip, detail string, fails int) {
+	id := cfg.InstanceID
 	day := time.Now().UTC().Format("2006-01-02")
 	used := 0
-	if inst.RebuildDay == day {
-		used = inst.RebuildsToday
+	if cfg.RebuildDay == day {
+		used = cfg.RebuildsToday
 	}
 	maxDay := cfg.MaxRebuildPerDay
 	if maxDay <= 0 {
@@ -234,10 +232,10 @@ func (m *SelfHealMonitor) triggerRebuild(ctx context.Context, cfg store.SelfHeal
 	// 触发重建：清零失败计数、记录冷却时间与每日计数（运行时状态按实例保存）。
 	_ = m.srv.Store.UpdateAutoRebuildState(id, 0, "rebuilding", "被墙，已触发重建换 IP（"+ip+"）", now, now, now, used+1, day, taskID)
 	m.log.Info("自愈: 已触发重建", "instance_id", id, "ip", ip, "task_id", taskID)
-	go m.awaitRebuild(inst, taskID, ip, inst.LastBlockedAt)
+	go m.awaitRebuild(cfg, taskID, ip)
 }
 
-func (m *SelfHealMonitor) awaitRebuild(inst store.SelfHealInstance, taskID, oldIP, prevBlockedAt string) {
+func (m *SelfHealMonitor) awaitRebuild(cfg store.SelfHeal, taskID, oldIP string) {
 	for {
 		t, err := m.srv.Tasks.Get(taskID)
 		if err != nil {
@@ -247,23 +245,23 @@ func (m *SelfHealMonitor) awaitRebuild(inst store.SelfHealInstance, taskID, oldI
 			time.Sleep(5 * time.Second)
 			continue
 		}
-		if t.NewInstanceID > 0 && t.NewInstanceID != inst.InstanceID {
-			m.srv.repointInstanceCache(inst.InstanceID, t.NewInstanceID)
+		if t.NewInstanceID > 0 && t.NewInstanceID != cfg.InstanceID {
+			m.srv.repointInstanceCache(cfg.InstanceID, t.NewInstanceID)
 		}
 		if t.Status == StatusFailed {
-			_ = m.srv.Store.UpdateAutoRebuildStateByCache(inst.CacheID, 0, "error", "重建失败: "+t.Err, m.now(), "", "", 0, "", "")
+			_ = m.srv.Store.UpdateAutoRebuildStateByCache(cfg.CacheID, 0, "error", "重建失败: "+t.Err, m.now(), "", "", 0, "", "")
 			return
 		}
-		_ = m.srv.Store.UpdateAutoRebuildStateByCache(inst.CacheID, 0, "idle", "重建完成，等待下一轮检测", m.now(), "", "", 0, "", "")
+		_ = m.srv.Store.UpdateAutoRebuildStateByCache(cfg.CacheID, 0, "idle", "重建完成，等待下一轮检测", m.now(), "", "", 0, "", "")
 		newID := t.NewInstanceID
 		if newID <= 0 {
-			newID = inst.InstanceID
+			newID = cfg.InstanceID
 		}
 		label := ""
 		if cached, ok := m.srv.Store.CachedInstance(newID); ok && cached.Label != "" {
 			label = cached.Label
 		}
-		m.notifyAutoRebuilt(label, newID, oldIP, t.NewIP, prevBlockedAt)
+		m.notifyAutoRebuilt(label, newID, oldIP, t.NewIP, cfg.LastBlockedAt)
 		return
 	}
 }

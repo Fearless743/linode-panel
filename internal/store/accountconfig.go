@@ -4,22 +4,16 @@ import (
 	"time"
 )
 
-// AccountConfig 是账号级配置的内存视图。
+// AccountConfig 是账号级配置的内存视图（脚本/根密码为账号级默认，
+// 重建时优先用实例级、缺省回退账号级；自愈检测设置已下沉到实例级）。
 type AccountConfig struct {
-	TokenID          int    `json:"token_id"`
-	UserID           int    `json:"user_id"`
-	Script           string `json:"script"`
-	HasScript        bool   `json:"has_script"`
-	RootPassword     string `json:"-"` // 加密存储
-	HasRootPassword  bool   `json:"has_root_password"`
-	AutoEnabled      bool   `json:"auto_enabled"`
-	AutoPort         int    `json:"auto_port"`
-	AutoThreshold    int    `json:"auto_threshold"`
-	AutoInterval     int    `json:"auto_interval"`
-	MaxRebuildPerDay int    `json:"max_rebuild_per_day"`
-	HealMode         string `json:"heal_mode"`
-	HasAuto          bool   `json:"has_auto"`
-	UpdatedAt        string `json:"updated_at"`
+	TokenID         int    `json:"token_id"`
+	UserID          int    `json:"user_id"`
+	Script          string `json:"script"`
+	HasScript       bool   `json:"has_script"`
+	RootPassword    string `json:"-"` // 加密存储
+	HasRootPassword bool   `json:"has_root_password"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 func (s *Store) AccountConfig(tokenID int) (AccountConfig, bool) {
@@ -33,11 +27,6 @@ func (s *Store) AccountConfig(tokenID int) (AccountConfig, bool) {
 		TokenID: tokenID, UserID: row.UserID,
 		Script: row.Script, HasScript: row.HasScript != 0,
 		HasRootPassword: row.HasPassword != 0,
-		AutoEnabled:     row.AutoEnabled != 0,
-		AutoPort:        row.AutoPort, AutoThreshold: row.AutoThreshold,
-		AutoInterval: row.AutoInterval, MaxRebuildPerDay: row.MaxRebuildPerDay,
-		HealMode:  normalizeMode(row.HealMode),
-		HasAuto:   row.HasAuto != 0,
 		UpdatedAt: row.UpdatedAt,
 	}
 	return cfg, true
@@ -82,8 +71,7 @@ func (s *Store) ensureAccountRowLocked(tokenID, userID int) error {
 		return nil
 	}
 	s.accountConfig[tokenID] = &AccountConfigRow{
-		TokenID: tokenID, UserID: userID, AutoPort: 22,
-		AutoThreshold: 3, AutoInterval: 300, MaxRebuildPerDay: 3,
+		TokenID: tokenID, UserID: userID,
 	}
 	return nil
 }
@@ -142,48 +130,25 @@ func (s *Store) DeleteAccountRootPassword(tokenID int) error {
 	return nil
 }
 
-func (s *Store) SetAccountAutoRebuild(tokenID, userID int, enabled bool, port, threshold, interval int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ensureAccountRowLocked(tokenID, userID); err != nil {
-		return err
-	}
-	row := s.accountConfig[tokenID]
-	row.AutoEnabled = boolToInt(enabled)
-	if port > 0 {
-		row.AutoPort = port
-	}
-	if threshold > 0 {
-		row.AutoThreshold = threshold
-	}
-	if interval > 0 {
-		row.AutoInterval = interval
-	}
-	row.HasAuto = 1
-	row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if enabled {
-		row.HealMode = SelfHealRebuild
-	}
-	_ = s.saveLocked()
-	return nil
-}
-
-func (s *Store) DeleteAccountAutoRebuild(tokenID int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	row := s.accountConfig[tokenID]
-	if row != nil {
-		row.AutoEnabled = 0
-		row.HasAuto = 0
-		row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	_ = s.saveLocked()
-	return nil
-}
 
 func boolToInt(b bool) int {
 	if b {
 		return 1
 	}
 	return 0
+}
+
+// AccountConfigOrNew 返回账号配置；不存在时返回空配置（不落行）。
+func (s *Store) AccountConfigOrNew(tokenID, userID int) AccountConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if row := s.accountConfig[tokenID]; row != nil {
+		return AccountConfig{
+			TokenID: tokenID, UserID: row.UserID,
+			Script: row.Script, HasScript: row.HasScript != 0,
+			HasRootPassword: row.HasPassword != 0,
+			UpdatedAt: row.UpdatedAt,
+		}
+	}
+	return AccountConfig{TokenID: tokenID, UserID: userID}
 }

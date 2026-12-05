@@ -181,29 +181,39 @@ export function getRebuildTask(id) {
   return apiFetch("/api/rebuild/tasks/" + encodeURIComponent(id));
 }
 
-// ---------- 账号级「被墙自愈」统一配置（自动换 IP） ----------
-export function listSelfHeal() {
-  return apiFetch("/api/account/self-heal");
+// ---------- 账号级默认配置（开机脚本 / root 密码，重建缺省回退用） ----------
+export function getAccountConfig(tokenId) {
+  return apiFetch("/api/account-config/" + encodeURIComponent(tokenId));
 }
 
-export function getSelfHeal(tokenId) {
-  return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId));
+// payload: { script?, root_password? }（留空不修改；script 传空串且 clearScript 用 DELETE）
+export function setAccountConfig(tokenId, payload) {
+  return jsonRequest("/api/account-config/" + encodeURIComponent(tokenId), "PUT", payload);
+}
+
+// ---------- 实例级「被墙自愈」配置（自动换 IP） ----------
+export function listSelfHeal() {
+  return apiFetch("/api/self-heal");
+}
+
+export function getSelfHeal(instanceId) {
+  return apiFetch("/api/instances/" + instanceId + "/self-heal");
 }
 
 // payload: { mode:'off'|'rebuild', enabled, port, threshold,
-//   interval_seconds, max_rebuild_per_day, script?, root_password? }
-export function setSelfHeal(tokenId, payload) {
-  return jsonRequest("/api/account/self-heal/" + encodeURIComponent(tokenId), "PUT", payload);
+//   interval_seconds, max_rebuild_per_day, root_password? }
+export function setSelfHeal(instanceId, payload) {
+  return jsonRequest("/api/instances/" + instanceId + "/self-heal", "PUT", payload);
 }
 
-export function deleteSelfHeal(tokenId) {
-  return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId), {
+export function deleteSelfHeal(instanceId) {
+  return apiFetch("/api/instances/" + instanceId + "/self-heal", {
     method: "DELETE",
   });
 }
 
-export function checkSelfHeal(tokenId) {
-  return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId) + "/check", {
+export function checkSelfHeal(instanceId) {
+  return apiFetch("/api/instances/" + instanceId + "/self-heal/check", {
     method: "POST",
     timeout: 120000,
   });

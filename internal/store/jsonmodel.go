@@ -16,9 +16,14 @@ func tableColumns(db *sql.DB, table string) map[string]bool {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		_ = rows.Scan(&name)
-		out[name] = true
+		// PRAGMA table_info 返回 6 列：cid, name, type, notnull, dflt_value, pk
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt any
+		if rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk) == nil && name != "" {
+			out[name] = true
+		}
 	}
 	return out
 }
@@ -85,6 +90,8 @@ type InstanceConfigRow struct {
 	RebuildsToday int    `json:"rebuilds_today"`
 	RebuildDay    string `json:"rebuild_day"`
 	LastTaskID    string `json:"last_task_id"`
+	HealMode      string `json:"heal_mode"`
+	MaxRebuildPerDay int `json:"max_rebuild_per_day"`
 	UpdatedAt     string `json:"updated_at"`
 }
 
@@ -96,13 +103,6 @@ type AccountConfigRow struct {
 	HasScript        int    `json:"has_script"`
 	RootPassword     string `json:"root_password"`
 	HasPassword      int    `json:"has_password"`
-	AutoEnabled      int    `json:"auto_enabled"`
-	AutoPort         int    `json:"auto_port"`
-	AutoThreshold    int    `json:"auto_threshold"`
-	AutoInterval     int    `json:"auto_interval"`
-	MaxRebuildPerDay int    `json:"max_rebuild_per_day"`
-	HealMode         string `json:"heal_mode"`
-	HasAuto          int    `json:"has_auto"`
 	UpdatedAt        string `json:"updated_at"`
 }
 
@@ -443,6 +443,12 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 	if icCols["rebuild_day"] {
 		icColsList = append(icColsList, "rebuild_day")
 	}
+	if icCols["heal_mode"] {
+		icColsList = append(icColsList, "heal_mode")
+	}
+	if icCols["max_rebuild_per_day"] {
+		icColsList = append(icColsList, "max_rebuild_per_day")
+	}
 	rows, err = db.Query("SELECT " + strings.Join(icColsList, ", ") + " FROM instance_config")
 	if err == nil {
 		for rows.Next() {
@@ -466,6 +472,12 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 			}
 			if icCols["rebuild_day"] {
 				args = append(args, &r.RebuildDay)
+			}
+			if icCols["heal_mode"] {
+				args = append(args, &r.HealMode)
+			}
+			if icCols["max_rebuild_per_day"] {
+				args = append(args, &r.MaxRebuildPerDay)
 			}
 			args = append(args, &r.LastTaskID, &r.UpdatedAt)
 			_ = rows.Scan(args...)
@@ -561,6 +573,9 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 			r := lr.Row
 			r.CacheID = cfg.CacheID
 			r.HasAuto = 1
+			if r.HealMode == "" {
+				r.HealMode = SelfHealRebuild // 旧表只有 has_auto_rebuild：视为重建模式
+			}
 			// 保留已合并的 script / password
 			r.HasScript = cfg.HasScript
 			r.Script = cfg.Script
@@ -569,16 +584,16 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 			d.InstanceConfig[cfg.CacheID] = &r
 		}
 	}
-	// 读 account_config（按实际列动态构建，兼容旧表缺 heal_mode/max_rebuild_per_day）
+	// 读 account_config（脚本/根密码为账号级默认；自愈设置在迁移时分发到实例级）
 	acCols := tableColumns(db, "account_config")
 	wantCols := []string{"token_id", "user_id", "script", "has_script", "root_password",
-		"has_password", "auto_enabled", "auto_port", "auto_threshold", "auto_interval",
-		"has_auto", "updated_at"}
-	if acCols["max_rebuild_per_day"] {
-		wantCols = append(wantCols, "max_rebuild_per_day")
-	}
-	if acCols["heal_mode"] {
-		wantCols = append(wantCols, "heal_mode")
+		"has_password", "updated_at"}
+	for col := range acCols {
+		if col == "token_id" || col == "user_id" || col == "script" || col == "has_script" ||
+			col == "root_password" || col == "has_password" || col == "updated_at" {
+			continue
+		}
+		wantCols = append(wantCols, col) // 旧表的自愈列：仅用于迁移分发
 	}
 	acQuery := "SELECT " + strings.Join(wantCols, ", ") + " FROM account_config"
 	rows, err = db.Query(acQuery)
@@ -586,21 +601,36 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 		for rows.Next() {
 			var r AccountConfigRow
 			args := []any{&r.TokenID, &r.UserID, &r.Script, &r.HasScript, &r.RootPassword,
-				&r.HasPassword, &r.AutoEnabled, &r.AutoPort, &r.AutoThreshold, &r.AutoInterval,
-				&r.HasAuto, &r.UpdatedAt}
-			if acCols["max_rebuild_per_day"] {
-				args = append(args, &r.MaxRebuildPerDay)
+				&r.HasPassword, &r.UpdatedAt}
+			// 旧表自愈列（heal_mode/auto_* 等）：读入临时变量用于分发
+			var healMode string
+			var autoEnabled, autoPort, autoThreshold, autoInterval, maxPerDay int
+			rest := wantCols[7:]
+			for _, col := range rest {
+				switch col {
+				case "heal_mode":
+					args = append(args, &healMode)
+				case "auto_enabled":
+					args = append(args, &autoEnabled)
+				case "auto_port":
+					args = append(args, &autoPort)
+				case "auto_threshold":
+					args = append(args, &autoThreshold)
+				case "auto_interval":
+					args = append(args, &autoInterval)
+				case "max_rebuild_per_day":
+					args = append(args, &maxPerDay)
+				default:
+				var skip string
+				args = append(args, &skip)
 			}
-			if acCols["heal_mode"] {
-				args = append(args, &r.HealMode)
-			}
+		}
 			_ = rows.Scan(args...)
-			if !acCols["heal_mode"] && r.AutoEnabled != 0 {
-				// 旧表无 heal_mode：按 auto_enabled 回填
-				r.HealMode = SelfHealRebuild
+			if healMode == "" && autoEnabled != 0 {
+				healMode = SelfHealRebuild // 旧表无 heal_mode：按 auto_enabled 回填
 			}
-			if r.MaxRebuildPerDay == 0 {
-				r.MaxRebuildPerDay = 3 // 旧表无该列：默认每日 3 次
+			if maxPerDay == 0 {
+				maxPerDay = 3
 			}
 			if r.HasPassword != 0 && r.RootPassword != "" && !isEncryptedSecret(r.RootPassword) {
 				if enc, err := s.encryptSecret(r.RootPassword); err == nil {
@@ -608,6 +638,27 @@ func (s *Store) migrateFromSQLite(dbPath, jsonPath string) error {
 				}
 			}
 			d.AccountConfig[r.TokenID] = &r
+			// 旧库账号级自愈设置 → 分发到该 token 的每个实例（实例级改造迁移）
+			if healMode == SelfHealRebuild {
+				for _, cr := range d.InstanceCache {
+					if cr.TokenID != r.TokenID {
+						continue
+					}
+					cfg := d.InstanceConfig[cr.CacheID]
+					if cfg == nil {
+						cfg = &InstanceConfigRow{CacheID: cr.CacheID, TokenID: r.TokenID}
+						d.InstanceConfig[cr.CacheID] = cfg
+					}
+					if cfg.HealMode == "" {
+						cfg.HealMode = SelfHealRebuild
+						cfg.Enabled = autoEnabled
+						cfg.Port = autoPort
+						cfg.Threshold = autoThreshold
+						cfg.IntervalSec = autoInterval
+						cfg.MaxRebuildPerDay = maxPerDay
+					}
+				}
+			}
 		}
 		rows.Close()
 	}

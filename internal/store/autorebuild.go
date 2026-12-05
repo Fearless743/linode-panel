@@ -2,6 +2,8 @@ package store
 
 import "time"
 
+// AutoRebuild 是单实例自动重建配置的内存视图（自愈设置下沉到实例级后，
+// 与 SelfHeal 共用 instance_config 行）。
 type AutoRebuild struct {
 	CacheID       int    `json:"-"`
 	InstanceID    int    `json:"instance_id"`
@@ -23,8 +25,8 @@ type AutoRebuild struct {
 func (s *Store) SetAutoRebuild(a AutoRebuild) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cacheID, ok, err := s.cacheIDForInstanceLocked(a.InstanceID, true)
-	if err != nil || !ok {
+	cacheID, _, err := s.cacheIDForInstanceLocked(a.InstanceID, true)
+	if err != nil {
 		return err
 	}
 	row := s.instanceConfig[cacheID]
@@ -43,33 +45,23 @@ func (s *Store) SetAutoRebuild(a AutoRebuild) error {
 	if tokenID == 0 {
 		tokenID = a.TokenID
 	}
-	arow := s.accountConfig[tokenID]
-	if arow == nil {
-		arow = &AccountConfigRow{TokenID: tokenID, AutoPort: 22, AutoThreshold: 3, AutoInterval: 300, MaxRebuildPerDay: 3}
-		s.accountConfig[tokenID] = arow
+	if a.Port <= 0 {
+		a.Port = 22
 	}
-	row.HasAuto = 1
+	if a.Threshold <= 0 {
+		a.Threshold = 3
+	}
+	if a.IntervalSec <= 0 {
+		a.IntervalSec = 300
+	}
+	row.HealMode = SelfHealRebuild
 	row.Enabled = boolToInt(a.Enabled)
-	if a.Port > 0 {
-		row.Port = a.Port
-		arow.AutoPort = a.Port
-	}
-	if a.Threshold > 0 {
-		row.Threshold = a.Threshold
-		arow.AutoThreshold = a.Threshold
-	}
-	if a.IntervalSec > 0 {
-		row.IntervalSec = a.IntervalSec
-		arow.AutoInterval = a.IntervalSec
-	}
+	row.Port = a.Port
+	row.Threshold = a.Threshold
+	row.IntervalSec = a.IntervalSec
 	row.UserID = a.UserID
 	row.TokenID = tokenID
-	arow.UserID = a.UserID
-	arow.AutoEnabled = boolToInt(a.Enabled)
-	arow.HealMode = SelfHealRebuild
-	arow.HasAuto = 1
-	arow.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	row.UpdatedAt = arow.UpdatedAt
+	row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_ = s.saveLocked()
 	return nil
 }
@@ -95,35 +87,22 @@ func (s *Store) AutoRebuild(instanceID int) (AutoRebuild, bool) {
 	if cfg != nil && cfg.TokenID != 0 {
 		tokenID = cfg.TokenID
 	}
-	if cfg != nil {
-		a.UpdatedAt = cfg.UpdatedAt
+	if cfg == nil || cfg.HealMode != SelfHealRebuild {
+		return AutoRebuild{}, false
 	}
-	if cfg != nil && cfg.HasAuto != 0 {
-		// 新 schema：设置存在实例级配置里
-		a.UserID = cfg.UserID
-		a.TokenID = cfg.TokenID
-		a.Enabled = cfg.Enabled != 0
-		a.Port = cfg.Port
-		a.Threshold = cfg.Threshold
-		a.IntervalSec = cfg.IntervalSec
-	} else if arow := s.accountConfig[tokenID]; arow != nil {
-		// 旧 schema：设置在账号级配置里
-		a.UserID = arow.UserID
-		a.TokenID = tokenID
-		a.Enabled = arow.AutoEnabled != 0
-		a.Port = arow.AutoPort
-		a.Threshold = arow.AutoThreshold
-		a.IntervalSec = arow.AutoInterval
-	}
-	if cfg != nil {
-		a.FailCount = cfg.FailCount
-		a.LastStatus = cfg.LastStatus
-		a.LastDetail = cfg.LastDetail
-		a.LastCheckAt = cfg.LastCheckAt
-		a.LastBlockedAt = cfg.LastBlockedAt
-		a.LastTaskID = cfg.LastTaskID
-		a.UpdatedAt = cfg.UpdatedAt
-	}
+	a.UserID = cfg.UserID
+	a.TokenID = tokenID
+	a.Enabled = cfg.Enabled != 0
+	a.Port = cfg.Port
+	a.Threshold = cfg.Threshold
+	a.IntervalSec = cfg.IntervalSec
+	a.FailCount = cfg.FailCount
+	a.LastStatus = cfg.LastStatus
+	a.LastDetail = cfg.LastDetail
+	a.LastCheckAt = cfg.LastCheckAt
+	a.LastBlockedAt = cfg.LastBlockedAt
+	a.LastTaskID = cfg.LastTaskID
+	a.UpdatedAt = cfg.UpdatedAt
 	return a, true
 }
 
@@ -133,7 +112,7 @@ func (s *Store) AutoRebuilds(tokenID int) []AutoRebuild {
 	var out []AutoRebuild
 	// 按实例配置遍历（含无缓存行的 anchor），配置的 TokenID 决定归属
 	for _, cfg := range s.instanceConfig {
-		if cfg.HasAuto == 0 || cfg.TokenID != tokenID {
+		if cfg.HealMode != SelfHealRebuild || cfg.TokenID != tokenID {
 			continue
 		}
 		// 缺失实例（Alive=0）：不探测、不触发删除路径
@@ -182,20 +161,9 @@ func (s *Store) UpdateAutoRebuildState(instanceID, failCount int, status, detail
 	if err != nil || !ok {
 		return err
 	}
-	return s.updateStateRowLocked(cacheID, failCount, status, detail, checkAt, blockedAt, lastActionAt, rebuildsToday, rebuildDay, taskID)
-}
-
-func (s *Store) UpdateAutoRebuildStateByCache(cacheID, failCount int, status, detail, checkAt, blockedAt, lastActionAt string, rebuildsToday int, rebuildDay, taskID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.updateStateRowLocked(cacheID, failCount, status, detail, checkAt, blockedAt, lastActionAt, rebuildsToday, rebuildDay, taskID)
-}
-
-func (s *Store) updateStateRowLocked(cacheID, failCount int, status, detail, checkAt, blockedAt, lastActionAt string, rebuildsToday int, rebuildDay, taskID string) error {
 	row := s.instanceConfig[cacheID]
 	if row == nil {
-		row = &InstanceConfigRow{CacheID: cacheID}
-		s.instanceConfig[cacheID] = row
+		return nil
 	}
 	row.FailCount = failCount
 	if status != "" {
@@ -213,9 +181,7 @@ func (s *Store) updateStateRowLocked(cacheID, failCount int, status, detail, che
 	if lastActionAt != "" {
 		row.LastActionAt = lastActionAt
 	}
-	if rebuildsToday != 0 {
-		row.RebuildsToday = rebuildsToday
-	}
+	row.RebuildsToday = rebuildsToday
 	if rebuildDay != "" {
 		row.RebuildDay = rebuildDay
 	}
@@ -227,26 +193,54 @@ func (s *Store) updateStateRowLocked(cacheID, failCount int, status, detail, che
 	return nil
 }
 
-func (s *Store) DeleteAutoRebuildState(instanceID int) error {
+func (s *Store) DeleteAutoRebuild(instanceID int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cacheID, ok, err := s.cacheIDForInstanceLocked(instanceID, false)
 	if err != nil || !ok {
 		return err
 	}
-	row := s.instanceConfig[cacheID]
-	if row != nil {
-		row.FailCount = 0
-		row.LastStatus = ""
-		row.LastDetail = ""
-		row.LastCheckAt = ""
-		row.LastBlockedAt = ""
-		row.LastActionAt = ""
-		row.RebuildsToday = 0
-		row.RebuildDay = ""
-		row.LastTaskID = ""
+	if row := s.instanceConfig[cacheID]; row != nil {
+		row.HealMode = SelfHealOff
+		row.Enabled = 0
 		row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		_ = s.saveLocked()
 	}
+	return nil
+}
+
+// UpdateAutoRebuildStateByCache 按 cache_id 更新运行时状态（重建等待轮询用）。
+func (s *Store) UpdateAutoRebuildStateByCache(cacheID, failCount int, status, detail, checkAt, blockedAt, lastActionAt string, rebuildsToday int, rebuildDay, taskID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.instanceConfig[cacheID]
+	if row == nil {
+		return nil
+	}
+	row.FailCount = failCount
+	if status != "" {
+		row.LastStatus = status
+	}
+	if detail != "" {
+		row.LastDetail = detail
+	}
+	if checkAt != "" {
+		row.LastCheckAt = checkAt
+	}
+	if blockedAt != "" {
+		row.LastBlockedAt = blockedAt
+	}
+	if lastActionAt != "" {
+		row.LastActionAt = lastActionAt
+	}
+	row.RebuildsToday = rebuildsToday
+	if rebuildDay != "" {
+		row.RebuildDay = rebuildDay
+	}
+	if taskID != "" {
+		row.LastTaskID = taskID
+	}
+	row.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_ = s.saveLocked()
 	return nil
 }

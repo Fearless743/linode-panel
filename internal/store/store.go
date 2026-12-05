@@ -1208,3 +1208,15 @@ func validPerms(perms []string) bool {
 	}
 	return true
 }
+
+// InstanceOwnedByToken 判断实例是否属于某 token（按实例缓存行的 token 归属）。
+func (s *Store) InstanceOwnedByToken(instanceID, tokenID int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.instanceCache {
+		if r.InstanceID == instanceID && r.TokenID == tokenID && r.Alive != 0 {
+			return true
+		}
+	}
+	return false
+}

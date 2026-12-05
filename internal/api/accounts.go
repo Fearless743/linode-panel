@@ -389,3 +389,57 @@ func orEmptyImages(in []linode.Image) []linode.Image {
 	}
 	return in
 }
+
+// ---------- 账号级默认配置（开机脚本 / root 密码，重建缺省回退用） ----------
+
+type accountConfigRequest struct {
+	Script       string `json:"script"`
+	RootPassword string `json:"root_password"`
+}
+
+// handleGetAccountConfig 返回账号级默认脚本与密码保存状态。
+func (s *Server) handleGetAccountConfig(w http.ResponseWriter, r *http.Request) {
+	tid, user, ok := selfHealToken(w, r)
+	if !ok {
+		return
+	}
+	if !s.ownsToken(user, tid) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "账号不存在"})
+		return
+	}
+	cfg, found := s.Store.AccountConfig(tid)
+	if !found {
+		cfg = store.AccountConfig{TokenID: tid, UserID: user.ID}
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+// handlePutAccountConfig 保存账号级默认脚本与 root 密码。
+func (s *Server) handlePutAccountConfig(w http.ResponseWriter, r *http.Request) {
+	tid, user, ok := selfHealToken(w, r)
+	if !ok {
+		return
+	}
+	if !s.ownsToken(user, tid) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "账号不存在"})
+		return
+	}
+	var req accountConfigRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "请求体无效"})
+		return
+	}
+	if req.Script != "" {
+		if err := s.Store.SetAccountScript(tid, user.ID, req.Script); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "保存脚本失败"})
+			return
+		}
+	}
+	if req.RootPassword != "" {
+		if err := s.Store.SetAccountRootPassword(tid, user.ID, req.RootPassword); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "保存 root 密码失败"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, s.Store.AccountConfigOrNew(tid, user.ID))
+}

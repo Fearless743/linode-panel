@@ -104,18 +104,16 @@ func TestOldDBMigration(t *testing.T) {
 		t.Fatalf("Open old DB: %v", err)
 	}
 
-	cfg := s.SelfHealOf(1)
-	if cfg.Mode != SelfHealRebuild {
-		t.Fatalf("heal_mode not backfilled: %+v", cfg)
+	// 旧库账号级自愈设置（auto_enabled=1）→ 分发到该 token 的实例（实例级改造迁移）
+	cfg, ok := s.SelfHealOf(42)
+	if !ok || cfg.Mode != SelfHealRebuild {
+		t.Fatalf("heal settings not distributed to instance: %+v ok=%v", cfg, ok)
 	}
 	if !cfg.Enabled || cfg.Port != 22 || cfg.Threshold != 3 || cfg.IntervalSec != 300 {
 		t.Fatalf("old settings lost: %+v", cfg)
 	}
 	if cfg.MaxRebuildPerDay != 3 {
 		t.Fatalf("max_rebuild_per_day = %d, want default 3", cfg.MaxRebuildPerDay)
-	}
-	if len(cfg.Instances) != 1 || cfg.Instances[0].InstanceID != 42 {
-		t.Fatalf("instances = %+v", cfg.Instances)
 	}
 
 	// 新列存在：写每日计数/冷却时间应成功，并能在 SelfHeal 视图中读回。
@@ -124,20 +122,20 @@ func TestOldDBMigration(t *testing.T) {
 		"", now.Format(time.RFC3339), 1, now.Format("2006-01-02"), "task-1"); err != nil {
 		t.Fatalf("UpdateAutoRebuildState with new cols: %v", err)
 	}
-	inst := s.SelfHealOf(1).Instances[0]
-	if inst.RebuildsToday != 1 || inst.LastActionAt == "" || inst.RebuildDay != now.Format("2006-01-02") {
-		t.Fatalf("new cols not persisted: %+v", inst)
+	cfg2, _ := s.SelfHealOf(42)
+	if cfg2.RebuildsToday != 1 || cfg2.LastActionAt == "" || cfg2.RebuildDay != now.Format("2006-01-02") {
+		t.Fatalf("new cols not persisted: %+v", cfg2)
 	}
 
-	// 保存带每日上限的配置应成功（旧库已有列）。
-	if err := s.SetSelfHeal(SelfHeal{
-		TokenID: 1, UserID: 1, Mode: SelfHealRebuild, Enabled: true,
+	// 保存带每日上限的配置应成功（实例级写入）。
+	if err := s.SetInstanceSelfHeal(42, SelfHeal{
+		InstanceID: 42, UserID: 1, TokenID: 1, Mode: SelfHealRebuild, Enabled: true,
 		Port: 443, Threshold: 5, IntervalSec: 600, MaxRebuildPerDay: 2,
 	}, ""); err != nil {
-		t.Fatalf("SetSelfHeal on old DB: %v", err)
+		t.Fatalf("SetInstanceSelfHeal on old DB: %v", err)
 	}
-	cfg = s.SelfHealOf(1)
-	if cfg.MaxRebuildPerDay != 2 || cfg.Port != 443 {
-		t.Fatalf("save lost: %+v", cfg)
+	cfg3, _ := s.SelfHealOf(42)
+	if cfg3.MaxRebuildPerDay != 2 || cfg3.Port != 443 {
+		t.Fatalf("save lost: %+v", cfg3)
 	}
 }
