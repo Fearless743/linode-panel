@@ -120,6 +120,11 @@ func (s *Server) migrateOneInstance(w http.ResponseWriter, r *http.Request, req 
 		Region: spec.Region, Type: spec.Type, Image: spec.Image,
 		Label: label, RootPass: rootPass, Tags: spec.Tags,
 	}
+	if strings.TrimSpace(script) != "" {
+		opts.Metadata = &linode.InstanceMetadata{
+			UserData: linode.WrapUserData(script),
+		}
+	}
 	inst, err := s.clientFor(targetPAT).CreateInstance(r.Context(), opts)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "在目标账号创建实例失败: " + err.Error()})
@@ -136,14 +141,11 @@ func (s *Server) migrateOneInstance(w http.ResponseWriter, r *http.Request, req 
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "实例已创建，但迁移面板记录失败: " + err.Error()})
 		return
 	}
-	if err := s.Store.ReassignDualInstance(sourceID, req.TargetTokenID, id, inst.ID); err != nil {
-		slog.Warn("迁移实例双机指针失败", "error", err)
-	}
 	if strings.TrimSpace(req.RootPassword) != "" {
 		_ = s.Store.SetInstanceRootPassword(inst.ID, req.RootPassword)
 	}
 	if strings.TrimSpace(script) != "" {
-		s.startBootScript(inst.ID, targetPAT, rootPass, script)
+		s.startBootScript(inst.ID, targetPAT, script)
 	}
 	targetTok := store.Token{ID: req.TargetTokenID, Label: s.tokenLabel(user, strconv.Itoa(req.TargetTokenID))}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -203,10 +205,16 @@ func (s *Server) migrateAccount(w http.ResponseWriter, r *http.Request, req migr
 			label = "migrated"
 		}
 		booted := true
-		newInst, err := s.clientFor(tgtPAT).CreateInstance(ctx, linode.CreateOptions{
+		createOpts := linode.CreateOptions{
 			Region: spec.Region, Type: spec.Type, Image: spec.Image,
 			Label: label, Tags: spec.Tags, RootPass: rootPass, Booted: &booted,
-		})
+		}
+		if strings.TrimSpace(script) != "" {
+			createOpts.Metadata = &linode.InstanceMetadata{
+				UserData: linode.WrapUserData(script),
+			}
+		}
+		newInst, err := s.clientFor(tgtPAT).CreateInstance(ctx, createOpts)
 		if err != nil {
 			res.Error = "创建实例失败: " + err.Error()
 			resp.Results = append(resp.Results, res)
@@ -224,8 +232,8 @@ func (s *Server) migrateAccount(w http.ResponseWriter, r *http.Request, req migr
 			resp.Failed++
 			continue
 		}
-		if strings.TrimSpace(script) != "" && rootPass != "" {
-			s.startBootScript(newInst.ID, tgtPAT, rootPass, script)
+		if strings.TrimSpace(script) != "" {
+			s.startBootScript(newInst.ID, tgtPAT, script)
 		}
 		if req.DeleteSource && row.Alive {
 			_ = s.clientFor(srcPAT).DeleteInstance(ctx, spec.ID)
@@ -240,31 +248,15 @@ func (s *Server) migrateAccount(w http.ResponseWriter, r *http.Request, req migr
 		}
 	}
 
-	// 统一自愈配置随账号迁移：源有、目标无时复制并按 idMap 重绑指针。
+	// 统一自愈配置随账号迁移：源有、目标无时复制。
 	srcHeal := s.Store.SelfHealOf(req.SourceTokenID)
 	if srcHeal.Mode != store.SelfHealOff {
 		dstHeal := s.Store.SelfHealOf(req.TargetTokenID)
 		if dstHeal.Mode == store.SelfHealOff {
 			nh := srcHeal
 			nh.TokenID, nh.UserID = req.TargetTokenID, user.ID
-			nh.ActiveInstanceID = idMap[srcHeal.ActiveInstanceID]
-			nh.StandbyInstanceID = idMap[srcHeal.StandbyInstanceID]
-			nh.State = "idle"
-			nh.FailCount = 0
-			nh.LastCheckAt, nh.LastDetail = "", ""
 			pass, _ := s.Store.AccountRootPassword(req.SourceTokenID)
 			_ = s.Store.SetSelfHeal(nh, pass)
-		} else if dstHeal.Mode == store.SelfHealDual {
-			a, b := dstHeal.ActiveInstanceID, dstHeal.StandbyInstanceID
-			if a == 0 && srcHeal.ActiveInstanceID > 0 {
-				a = idMap[srcHeal.ActiveInstanceID]
-			}
-			if b == 0 && srcHeal.StandbyInstanceID > 0 {
-				b = idMap[srcHeal.StandbyInstanceID]
-			}
-			if a != dstHeal.ActiveInstanceID || b != dstHeal.StandbyInstanceID {
-				_ = s.Store.UpdateSelfHealInstances(req.TargetTokenID, a, b)
-			}
 		}
 	}
 	// Agent 绑定：目标未绑定时继承源。

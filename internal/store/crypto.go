@@ -5,8 +5,8 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +34,15 @@ const (
 	secretKeyLen  = 32
 	keyFileSuffix = ".key"
 )
+
+// randomHex returns a hex string of n random bytes.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
 
 // deriveSecretKey turns any non-empty passphrase into an AES-256 key.
 func deriveSecretKey(secret string) []byte {
@@ -145,102 +154,4 @@ func (s *Store) secretAEAD() (cipher.AEAD, error) {
 // isEncryptedSecret reports whether v is already stored in encrypted form.
 func isEncryptedSecret(v string) bool {
 	return strings.HasPrefix(v, secretPrefix)
-}
-
-// encryptLegacyColumn re-encrypts plaintext values in one table column. It is
-// idempotent: already-encrypted values are left untouched.
-func (s *Store) encryptLegacyColumn(table, keyCol, valueCol string) error {
-	rows, err := s.db.Query(fmt.Sprintf(`SELECT %s, %s FROM %s`, keyCol, valueCol, table))
-	if err != nil {
-		return err
-	}
-	type pending struct {
-		key   int64
-		value string
-	}
-	var updates []pending
-	for rows.Next() {
-		var key int64
-		var value string
-		if err := rows.Scan(&key, &value); err != nil {
-			rows.Close()
-			return err
-		}
-		if value == "" || isEncryptedSecret(value) {
-			continue
-		}
-		enc, err := s.encryptSecret(value)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, pending{key: key, value: enc})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, u := range updates {
-		if _, err := s.db.Exec(
-			fmt.Sprintf(`UPDATE %s SET %s=? WHERE %s=?`, table, valueCol, keyCol),
-			u.value, u.key,
-		); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// encryptLegacySecrets migrates plaintext secrets written by older versions.
-// It runs once at startup, after the schema has been created.
-func (s *Store) encryptLegacySecrets() error {
-	if err := s.encryptLegacyColumn("tokens", "id", "token"); err != nil {
-		return fmt.Errorf("加密 PAT: %w", err)
-	}
-	if err := s.encryptLegacyColumn("instance_config", "cache_id", "password"); err != nil {
-		return fmt.Errorf("加密 root 密码: %w", err)
-	}
-	// The registration code lives in the meta key/value table.
-	var code string
-	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key='reg_code'`).Scan(&code); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if code == "" || isEncryptedSecret(code) {
-		return nil
-	}
-	enc, err := s.encryptSecret(code)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`UPDATE meta SET value=? WHERE key='reg_code'`, enc)
-	return err
-}
-
-// verifySecretsDecryptable fails fast when the configured key cannot read the
-// database's secrets (for example after switching from the auto-generated key
-// file to a different --secret-key). Serving undecryptable tokens would look
-// like every account lost its PAT, so a clear startup error is better.
-func (s *Store) verifySecretsDecryptable() error {
-	checks := []struct{ q string }{
-		{`SELECT token FROM tokens WHERE token <> '' LIMIT 1`},
-		{`SELECT password FROM instance_config WHERE password <> '' LIMIT 1`},
-		{`SELECT value FROM meta WHERE key='reg_code' AND value <> '' LIMIT 1`},
-	}
-	for _, c := range checks {
-		var stored string
-		if err := s.db.QueryRow(c.q).Scan(&stored); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			return err
-		}
-		if _, err := s.decryptSecret(stored); err != nil {
-			return errors.New("数据库加密密钥不匹配：请使用创建数据库时的 --secret-key / LINODE_PANEL_SECRET_KEY，或恢复对应的 .key 密钥文件")
-		}
-	}
-	return nil
 }

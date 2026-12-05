@@ -314,7 +314,7 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	booted := true
-	// 可选开机脚本：创建后由后台协程通过 Lish 控制台（root 密码登录）执行，
+	// 可选开机脚本：通过 cloud-init user_data 在实例首次启动时执行，
 	// 同时保存为该实例配置（之后重建也会执行）。
 	script := strings.TrimSpace(req.Script)
 	createOpts := linode.CreateOptions{
@@ -324,6 +324,11 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		Label:    req.Label,
 		RootPass: req.RootPass,
 		Booted:   &booted,
+	}
+	if script != "" {
+		createOpts.Metadata = &linode.InstanceMetadata{
+			UserData: linode.WrapUserData(script),
+		}
 	}
 	inst, err := s.clientFor(pat).CreateInstance(r.Context(), createOpts)
 	if err != nil {
@@ -345,8 +350,8 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.SetInstanceScript(inst.ID, script); err != nil {
 			slog.Warn("保存开机脚本失败（实例已创建，继续）", "instance_id", inst.ID, "err", err)
 		}
-		// 后台执行：创建请求立即返回，脚本在实例启动后通过 root 密码 SSH 运行。
-		s.startBootScript(inst.ID, pat, req.RootPass, script)
+		// 后台跟踪：创建请求立即返回，脚本由 cloud-init 在实例启动时执行。
+		s.startBootScript(inst.ID, pat, script)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"instance": instanceJSON{

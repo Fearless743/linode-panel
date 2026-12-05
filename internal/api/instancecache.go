@@ -58,7 +58,7 @@ func (m *InstanceCacheMonitor) run(ctx context.Context) {
 // tickOnce 刷新一次全量缓存：每个用户的所有 PAT 各请求一次 Linode API。
 func (m *InstanceCacheMonitor) tickOnce(ctx context.Context) {
 	for _, u := range m.srv.Store.Users() {
-		for _, tok := range u.Tokens {
+		for _, tok := range m.srv.Store.TokensOf(u.ID) {
 			if tok.ID <= 0 || tok.Token == "" {
 				continue
 			}

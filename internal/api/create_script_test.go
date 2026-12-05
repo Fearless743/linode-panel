@@ -1,191 +1,180 @@
 package api
 
 import (
-	"context"
+	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"linode-panel/internal/lish"
-	"linode-panel/internal/store"
+	"linode-panel/internal/linode"
 )
 
-// newCreateScriptServer wires a store with the seeded admin (id 1), one PAT and
-// a session, mirroring rebuildServer but without the rebuild harness.
-func newCreateScriptServer(t *testing.T) (*Server, string) {
-	t.Helper()
-	st, _, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	if _, err := st.AddToken(1, "test-token", "linode_pat_test"); err != nil {
-		t.Fatalf("AddToken: %v", err)
-	}
-	session := st.NewSession(1, time.Hour)
-	s := New(&fakeAPI{}, st)
-	t.Cleanup(func() { _ = st.Save() })
-	return s, session
-}
-
-// createScriptMock serves the minimal Linode API needed by the create handler
-// and the background boot-script runner.
-func createScriptMock(t *testing.T, createBody *map[string]any, mu *sync.Mutex) *httptest.Server {
-	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+// TestCreateInstanceWithScript verifies that the request body carries the
+// cloud-init user_data (base64-encoded) instead of a separate Lish call.
+func TestCreateInstanceWithScript(t *testing.T) {
+	var mu sync.Mutex
+	var createBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/linode/instances":
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			mu.Lock()
-			*createBody = body
-			mu.Unlock()
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"id":200,"label":"boot","status":"provisioning","region":"us-east","type":"g6-standard-1","image":"linode/debian12","ipv4":[],"ipv6":""}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/linode/instances/200":
-			_, _ = io.WriteString(w, `{"id":200,"label":"boot","status":"running","region":"us-east","type":"g6-standard-1","image":"linode/debian12","ipv4":["198.51.100.9"],"ipv6":""}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/linode/instances/200/ips":
-			_, _ = io.WriteString(w, `{"ipv4":{"public":[{"address":"198.51.100.9","public":true}]},"ipv6":{}}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/linode/instances/200/lish":
-			_, _ = io.WriteString(w, `{"weblish_url":"wss://lish.example.com/websocket/lish/token","glish_url":"","monitor_url":"","ws_protocols":["binary"]}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/networking/firewalls":
-			_, _ = io.WriteString(w, `{"data":[],"page":1,"pages":1}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/networking/firewalls":
-			_, _ = io.WriteString(w, `{"id":5,"label":"linode-panel-allow-all","region":"us-east","status":"enabled","tags":["linode-panel-allow-all"]}`)
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/networking/firewalls/") && strings.HasSuffix(r.URL.Path, "/devices"):
-			_, _ = io.WriteString(w, `{"data":[],"page":1,"pages":1}`)
-		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/networking/firewalls/") && strings.HasSuffix(r.URL.Path, "/devices"):
-			_, _ = io.WriteString(w, `{"id":1,"entity":{"id":200,"type":"linode","label":"boot"}}`)
+			_ = json.NewDecoder(r.Body).Decode(&createBody)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(linode.Instance{
+				ID: 42, Label: "web", Status: "running",
+				Region: "us-east", Type: "g6-nanode-1", Image: "linode/debian12",
+				IPv4: []string{"203.0.113.7"},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"errors":[{"reason":"not found"}]}`)
 		}
 	}))
+	defer srv.Close()
+
+	st, err := openTestStore(t)
+	if err != nil {
+		t.Fatalf("openTestStore: %v", err)
+	}
+	if _, err := st.CreateUser("alice", "alice123", 1); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	tok, err := st.AddToken(2, "acc", "pat-good")
+	if err != nil {
+		t.Fatalf("AddToken: %v", err)
+	}
+	srv2 := New(&fakeAPI{}, st)
+	srv2.APIBase = srv.URL
+	srv2.BootScriptPollInterval = time.Millisecond
+	cookie := loginAs(t, srv2, "alice", "alice123")
+
+	body := `{"token_id":` + strconv.Itoa(tok.ID) + `,"label":"web","region":"us-east","type":"g6-nanode-1","image":"linode/debian12","root_pass":"Secret123!","script":"echo hi"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/account/instances", strings.NewReader(body))
+	req.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	srv2.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body=%s)", rr.Code, rr.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	meta, ok := createBody["metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("create body has no metadata: %v", createBody)
+	}
+	userData, ok := meta["user_data"].(string)
+	if !ok || userData == "" {
+		t.Fatalf("metadata.user_data missing or empty: %v", meta)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(userData)
+	if err != nil {
+		t.Fatalf("user_data is not valid base64: %v", err)
+	}
+	if !strings.Contains(string(decoded), "echo hi") {
+		t.Fatalf("decoded user_data = %q, want it to contain the script", string(decoded))
+	}
 }
 
-// TestCreateInstanceRunsBootScript verifies that a create request with a
-// non-empty script returns before the instance has booted and runs the script
-// on the Lish console with the root password once the instance is running,
-// exposing the result via GET /api/instances/{id}/script.
-func TestCreateInstanceRunsBootScript(t *testing.T) {
-	var (
-		mu         sync.Mutex
-		createBody map[string]any
-	)
-	mock := createScriptMock(t, &createBody, &mu)
-	defer mock.Close()
+// TestCreateInstanceWithoutScript verifies no metadata is sent when no script
+// is provided.
+func TestCreateInstanceWithoutScript(t *testing.T) {
+	var mu sync.Mutex
+	var createBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/linode/instances":
+			_ = json.NewDecoder(r.Body).Decode(&createBody)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(linode.Instance{
+				ID: 42, Label: "web", Status: "running",
+				Region: "us-east", Type: "g6-nanode-1", Image: "linode/debian12",
+				IPv4: []string{"203.0.113.7"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
 
-	srv, session := newCreateScriptServer(t)
-	srv.APIBase = mock.URL
-	srv.BootScriptPollInterval = time.Millisecond
-
-	type lishCall struct {
-		opts   lish.Options
-		script string
+	st, err := openTestStore(t)
+	if err != nil {
+		t.Fatalf("openTestStore: %v", err)
 	}
-	calls := make(chan lishCall, 1)
-	srv.BootScriptRun = func(_ context.Context, opts lish.Options, script string) (lish.Result, error) {
-		calls <- lishCall{opts: opts, script: script}
-		return lish.Result{Exit: 0, Host: "lish.example.com"}, nil
+	if _, err := st.CreateUser("alice", "alice123", 1); err != nil {
+		t.Fatalf("CreateUser: %v", err)
 	}
+	tok, err := st.AddToken(2, "acc", "pat-good")
+	if err != nil {
+		t.Fatalf("AddToken: %v", err)
+	}
+	srv2 := New(&fakeAPI{}, st)
+	srv2.APIBase = srv.URL
+	srv2.BootScriptPollInterval = time.Millisecond
+	cookie := loginAs(t, srv2, "alice", "alice123")
 
-	// The handler trims surrounding whitespace before saving/running.
-	const script = "#!/usr/bin/env bash\necho hi"
-	body := `{"token_id":1,"label":"boot","region":"us-east","type":"g6-standard-1","image":"linode/debian12","root_pass":"Secret123!","script":"#!/usr/bin/env bash\necho hi\n"}`
+	body := `{"token_id":` + strconv.Itoa(tok.ID) + `,"label":"web","region":"us-east","type":"g6-nanode-1","image":"linode/debian12","root_pass":"Secret123!"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/account/instances", strings.NewReader(body))
-	authed(req, session)
+	req.AddCookie(cookie)
 	rr := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rr, req)
-	wantStatus(t, rr, http.StatusCreated)
-
-	_ = createBody
-
-	select {
-	case call := <-calls:
-		if call.opts.InstanceID != 200 {
-			t.Fatalf("lish instance id = %d, want 200", call.opts.InstanceID)
-		}
-		if call.opts.PAT != "linode_pat_test" {
-			t.Fatalf("lish PAT = %q, want linode_pat_test", call.opts.PAT)
-		}
-		if call.script != script {
-			t.Fatalf("lish script = %q, want %q", call.script, script)
-		}
-		if call.opts.Password != "Secret123!" {
-			t.Fatal("root password not passed through")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("boot script was not executed over Lish")
+	srv2.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body=%s)", rr.Code, rr.Body.String())
 	}
 
-	// The run state is exposed alongside the saved script.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		st, ok := srv.bootScriptRun(200)
-		if ok && st.State == ScriptRunSuccess {
-			break
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := createBody["metadata"]; ok {
+		t.Fatalf("create body should not have metadata when no script: %v", createBody)
+	}
+}
+
+// TestScriptRunState verifies the boot-script run state transitions from
+// pending to success when the instance reaches "running".
+func TestScriptRunState(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(linode.Instance{
+			ID: 42, Label: "web", Status: "running",
+			Region: "us-east", Type: "g6-nanode-1", Image: "linode/debian12",
+			IPv4: []string{"203.0.113.7"},
+		})
+	}))
+	defer srv.Close()
+
+	st, err := openTestStore(t)
+	if err != nil {
+		t.Fatalf("openTestStore: %v", err)
+	}
+	if _, err := st.CreateUser("alice", "alice123", 1); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if _, err := st.AddToken(2, "acc", "pat-good"); err != nil {
+		t.Fatalf("AddToken: %v", err)
+	}
+	srv2 := New(&fakeAPI{}, st)
+	srv2.APIBase = srv.URL
+	srv2.BootScriptPollInterval = time.Millisecond
+
+	srv2.startBootScript(42, "pat-good", "echo hi")
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, ok := srv2.bootScriptRun(42)
+		if !ok {
+			t.Fatalf("no run state recorded")
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("script run state = %+v, want success", st)
+		if got.State == ScriptRunSuccess {
+			return
+		}
+		if got.State == ScriptRunFailed {
+			t.Fatalf("run state = failed: %+v", got)
 		}
 		time.Sleep(time.Millisecond)
 	}
-
-	getReq := httptest.NewRequest(http.MethodGet, "/api/instances/200/script", nil)
-	authed(getReq, session)
-	getRR := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(getRR, getReq)
-	wantStatus(t, getRR, http.StatusOK)
-	var got struct {
-		Script     string         `json:"script"`
-		Configured bool           `json:"configured"`
-		LastRun    scriptRunState `json:"last_run"`
-	}
-	decodeJSON(t, getRR, &got)
-	if got.Script != script || !got.Configured {
-		t.Fatalf("script response = %+v, want configured script", got)
-	}
-	if got.LastRun.State != ScriptRunSuccess || got.LastRun.Host != "lish.example.com" {
-		t.Fatalf("last_run = %+v, want success on lish.example.com", got.LastRun)
-	}
-}
-
-// TestCreateInstanceWithoutScriptSkipsBootScript verifies that an empty script
-// does not start the runner.
-func TestCreateInstanceWithoutScriptSkipsBootScript(t *testing.T) {
-	var (
-		mu         sync.Mutex
-		createBody map[string]any
-	)
-	mock := createScriptMock(t, &createBody, &mu)
-	defer mock.Close()
-
-	srv, session := newCreateScriptServer(t)
-	srv.APIBase = mock.URL
-	srv.BootScriptPollInterval = time.Millisecond
-
-	ran := make(chan struct{}, 1)
-	srv.BootScriptRun = func(context.Context, lish.Options, string) (lish.Result, error) {
-		ran <- struct{}{}
-		return lish.Result{Exit: 0}, nil
-	}
-
-	body := `{"token_id":1,"label":"boot","region":"us-east","type":"g6-standard-1","image":"linode/debian12","root_pass":"Secret123!"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/account/instances", strings.NewReader(body))
-	authed(req, session)
-	rr := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rr, req)
-	wantStatus(t, rr, http.StatusCreated)
-
-	select {
-	case <-ran:
-		t.Fatal("boot script ran for a request without a script")
-	case <-time.After(100 * time.Millisecond):
-	}
+	last, _ := srv2.bootScriptRun(42)
+	t.Fatalf("run state never reached success (last: %+v)", last)
 }

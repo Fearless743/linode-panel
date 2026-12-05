@@ -14,7 +14,6 @@ import (
 
 	"linode-panel/internal/agenthub"
 	"linode-panel/internal/linode"
-	"linode-panel/internal/lish"
 	"linode-panel/internal/store"
 )
 
@@ -31,14 +30,12 @@ const rebuildPollTimeout = 10 * time.Minute
 //  1. shutdown the old instance
 //  2. delete the old instance
 //  3. create a fresh instance (same region/type/image, booted) with the
-//     saved root password
+//     saved root password and the boot script as cloud-init user_data
 //  4. attach the allow-all Cloud Firewall (best-effort, so no firewall policy
 //     can block SSH on the replacement instance)
-//  5. poll until the new instance is running (3s interval, 10m cap)
-//  6. run the boot script on the Lish console with the root password (5m
-//     timeout, skipped when SkipBootScript is set)
-//  7. probe the SSH port when a public IP exists; without one the console
-//     run alone decides success (Lish needs no public IP)
+//  5. poll until the new instance is running (cloud-init executes the script
+//     during boot; 3s interval, 10m cap)
+//  6. probe the SSH port when a public IP exists
 func (m *Manager) run(t *Task, pat string) {
 	ctx := context.Background()
 	oldID := t.InstanceID
@@ -100,6 +97,13 @@ func (m *Manager) run(t *Task, pat string) {
 		RootPass: t.rootPass,
 		Booted:   &booted,
 	}
+	// The boot script is passed as cloud-init user_data so it executes
+	// during first boot instead of the panel connecting to Lish afterwards.
+	if !t.SkipBootScript && t.Script != "" {
+		createOpts.Metadata = &linode.InstanceMetadata{
+			UserData: linode.WrapUserData(t.Script),
+		}
+	}
 	m.log(t, "step 3: create new instance (region=%s type=%s image=%s label=%s)", old.Region, old.Type, old.Image, old.Label)
 	newInst, err := api.CreateInstance(ctx, createOpts)
 	if err != nil {
@@ -117,40 +121,20 @@ func (m *Manager) run(t *Task, pat string) {
 
 	// 默认开放所有端口：把「允许全部」Cloud Firewall 绑定到新实例，避免重建
 	// 后的实例被防火墙策略挡住 SSH（含自定义端口）。失败不阻塞重建（PAT 可能
-	// 缺少 firewall 权限），与创建实例/双机重建等其它路径保持一致。
+	// 缺少 firewall 权限），与创建实例等其它路径保持一致。
 	m.log(t, "step 4: attach allow-all firewall to instance %d", newID)
 	if err := api.AttachAllowAllFirewall(ctx, old.Region, newID); err != nil {
 		m.log(t, "  attach allow-all firewall failed (continuing): %v", err)
 	}
 
-	m.log(t, "step 5: wait for instance %d to be running", newID)
+	m.log(t, "step 5: wait for instance %d to be running (cloud-init executes script during boot)", newID)
 	if err := m.waitStatus(t, api, ctx, newID, "running"); err != nil {
 		m.fail(t, err)
 		return
 	}
 
-	m.log(t, "step 6: run boot script via Lish console")
-	if t.SkipBootScript {
-		m.log(t, "step 6: skip boot script (dual standby rebuild)")
-	} else {
-		res, runErr := m.runBootScript(t, ctx, newID, pat, t.rootPass, t.Script)
-		if runErr != nil {
-			m.fail(t, fmt.Errorf("Lish 执行开机脚本失败: %w", runErr))
-			return
-		}
-		m.log(t, "  console exit=%d host=%s", res.Exit, res.Host)
-		if res.Exit != 0 {
-			detail := res.Stderr
-			if detail == "" {
-				detail = res.Stdout
-			}
-			m.fail(t, fmt.Errorf("开机脚本退出码 %d: %s", res.Exit, detail))
-			return
-		}
-	}
-
-	// The SSH port probe is only a post-check. Lish works without a public
-	// IP, so its absence must not fail an otherwise successful console run.
+	// The SSH port probe is only a post-check. cloud-init needs no public
+	// IP, so its absence must not fail an otherwise successful boot.
 	ips, err := api.GetInstanceIPs(ctx, newID)
 	host := ""
 	if err == nil {
@@ -160,56 +144,16 @@ func (m *Manager) run(t *Task, pat string) {
 		}
 	}
 	if host != "" {
-		m.log(t, "step 7: probe SSH port on %s", host)
+		m.log(t, "step 6: probe SSH port on %s", host)
 		if err := m.ProbeFn(ctx, host); err != nil {
 			m.fail(t, fmt.Errorf("SSH 端口探测失败: %w", err))
 			return
 		}
 	} else {
-		m.log(t, "step 7: skip SSH port probe (no public IP; Lish run used)")
+		m.log(t, "step 6: skip SSH port probe (no public IP; cloud-init run used)")
 	}
 
 	m.succeed(t, host)
-}
-
-// runBootScript runs the boot script on the instance's Lish console with the
-// root password, retrying console connection failures up to
-// m.BootScriptAttempts times with m.BootScriptRetryDelay between attempts.
-// Errors after login started are returned immediately: a partially applied
-// script may not be safe to re-run.
-func (m *Manager) runBootScript(t *Task, ctx context.Context, instanceID int, pat, password, script string) (lish.Result, error) {
-	attempts := m.BootScriptAttempts
-	if attempts < 1 {
-		attempts = 1
-	}
-	delay := m.BootScriptRetryDelay
-	var lastErr error
-	for attempt := 1; attempt <= attempts; attempt++ {
-		res, err := m.RunFn(ctx, lish.Options{
-			InstanceID: instanceID,
-			PAT:        pat,
-			Password:   password,
-			APIBase:    m.APIBase,
-			Timeout:    5 * time.Minute,
-		}, script)
-		if err == nil {
-			return res, nil
-		}
-		if !lish.IsConnectError(err) {
-			return res, err
-		}
-		lastErr = err
-		if attempt == attempts {
-			break
-		}
-		m.log(t, "step 6: Lish 连接失败（%v），%s 后重试（第 %d/%d 次）", err, delay, attempt+1, attempts)
-		select {
-		case <-ctx.Done():
-			return res, lastErr
-		case <-time.After(delay):
-		}
-	}
-	return lish.Result{}, fmt.Errorf("Lish 连接失败（已尝试 %d 次）: %w", attempts, lastErr)
 }
 
 // oldInstanceFallback resolves the spec to recreate when GetInstance reports
@@ -304,11 +248,6 @@ type rebuildResponse struct {
 func (s *Server) handleRebuild(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
-		return
-	}
-	// 双机托管实例走双机轮换/重建，单机重建会跑错脚本并破坏备用机待命状态。
-	if s.isDualManaged(id) {
-		writeJSON(w, http.StatusConflict, errorResponse{Error: "该实例由双机轮询接管，请使用双机轮换或先关闭双机轮询"})
 		return
 	}
 	var req rebuildRequest

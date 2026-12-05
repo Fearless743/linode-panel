@@ -19,7 +19,6 @@ import (
 
 	"linode-panel/internal/agenthub"
 	"linode-panel/internal/linode"
-	"linode-panel/internal/lish"
 	"linode-panel/internal/store"
 )
 
@@ -72,8 +71,8 @@ type Server struct {
 	// self-heal monitor (empty = DefaultBlockCheckAPI).
 	AutoRebuildCheckAPI string
 
-	// selfHealMonitor is the single background monitor for both rebuild and
-	// dual modes (nil until StartSelfHealMonitor is called).
+	// selfHealMonitor is the single background monitor for rebuild mode
+	// (nil until StartSelfHealMonitor is called).
 	selfHealMonitor *SelfHealMonitor
 
 	// cacheMonitor is the running instance-cache refresher (nil until
@@ -84,10 +83,6 @@ type Server struct {
 	// 15s timeout). NotifySend overrides delivery in tests.
 	NotifyHTTP *http.Client
 	NotifySend func(ctx context.Context, text string) error
-
-	// BootScriptRun executes the create-time boot script over the Lish console.
-	// Injectable for tests; nil means lish.Run.
-	BootScriptRun func(context.Context, lish.Options, string) (lish.Result, error)
 
 	// BootScriptPollInterval overrides how often the background runner polls
 	// the instance status while waiting for it to boot. 0 means 3s.
@@ -131,9 +126,6 @@ func (s *Server) repointInstanceCache(oldID, newID int) {
 	if err := s.Store.RepointInstanceCache(oldID, newID); err != nil {
 		slog.Warn("repoint instance cache failed", "old_id", oldID, "new_id", newID, "error", err)
 		return
-	}
-	if err := s.Store.RepointDualInstances(oldID, newID); err != nil {
-		slog.Warn("repoint dual instances failed", "old_id", oldID, "new_id", newID, "error", err)
 	}
 	s.bootScriptMu.Lock()
 	if st, ok := s.bootScriptRuns[oldID]; ok {
@@ -185,13 +177,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/account/options", s.requireAuth(store.PermPower, s.handleAccountOptions))
 	mux.HandleFunc("POST /api/account/instances", s.requireAuth(store.PermPower, s.handleCreateInstance))
 
-	// 账号级「被墙自愈」统一配置（自动换 IP + 双机轮换，模式互斥）。
+	// 账号级「被墙自愈」统一配置（自动换 IP）。
 	mux.HandleFunc("GET /api/account/self-heal", s.requireAuth("", s.handleListSelfHeal))
 	mux.HandleFunc("GET /api/account/self-heal/{tid}", s.requireAuth("", s.handleGetSelfHeal))
 	mux.HandleFunc("PUT /api/account/self-heal/{tid}", s.requireAuth("", s.handlePutSelfHeal))
 	mux.HandleFunc("DELETE /api/account/self-heal/{tid}", s.requireAuth("", s.handleDeleteSelfHeal))
 	mux.HandleFunc("POST /api/account/self-heal/{tid}/check", s.requireAuth("", s.handleCheckSelfHeal))
-	mux.HandleFunc("POST /api/account/self-heal/{tid}/rotate", s.requireAuth("", s.handleRotateSelfHeal))
 
 	// 统一迁移：单个实例或整个账号，按 scope 区分。
 	mux.HandleFunc("POST /api/migrate", s.requireAuth("", s.handleMigrate))
@@ -390,34 +381,7 @@ func (s *Server) instanceJSONFor(in linode.Instance, tok store.Token, fetchErr s
 		TokenLabel: tok.Label,
 		FetchError: fetchErr,
 		Missing:    missing,
-		DualRole:   s.dualRoleForToken(tok.ID, in.ID),
 	}
-}
-
-// dualRoleFor returns "active" (使用中) / "standby" (备用) / "" for an instance.
-func (s *Server) dualRoleFor(instanceID int) string {
-	return s.dualRoleForToken(0, instanceID)
-}
-
-// dualRoleForToken is token-scoped: only rows matching the instance's own
-// token can be tagged active/standby. Global matching caused an unavailable
-// cached row under another token (or an anchor) to still be labeled 主.
-func (s *Server) dualRoleForToken(tokenID, instanceID int) string {
-	for _, d := range s.Store.SelfHeals() {
-		if !d.Enabled || d.Mode != store.SelfHealDual {
-			continue
-		}
-		if tokenID > 0 && d.TokenID != tokenID {
-			continue
-		}
-		if d.ActiveInstanceID == instanceID {
-			return "active"
-		}
-		if d.StandbyInstanceID == instanceID {
-			return "standby"
-		}
-	}
-	return ""
 }
 
 // handleInstanceRefresh re-fetches one instance from the Linode API, updates
@@ -461,7 +425,6 @@ func (s *Server) handleInstanceRefresh(w http.ResponseWriter, r *http.Request) {
 		Created:    inst.Created,
 		TokenID:    s.tokenIDFor(user, tokenID),
 		TokenLabel: s.tokenLabel(user, tokenID),
-		DualRole:   s.dualRoleForToken(s.tokenIDFor(user, tokenID), inst.ID),
 	})
 }
 
@@ -550,12 +513,6 @@ func (s *Server) powerAction(w http.ResponseWriter, r *http.Request, action stri
 	if !ok {
 		return
 	}
-	// 双机备用机应保持关机待命：禁止经面板手动开机/重启备用机，避免与使用中机器同时运行。
-	// 备用机开机仅在双机内部轮换/扶正时由面板直发 Linode API 执行。
-	if (action == agenthub.ActionBoot || action == agenthub.ActionReboot) && s.dualRoleFor(id) == "standby" {
-		writeJSON(w, http.StatusConflict, errorResponse{Error: "备用机由双机轮询接管并应保持关机待命，禁止手动开机/重启（请使用双机立即替换）"})
-		return
-	}
 	user, _ := UserFrom(r.Context())
 	// 执行通道：显式 ?via_agent=1/0 优先；否则跟随账号绑定的 Agent
 	// （已绑定则经该 Agent，未绑定则面板直发）。
@@ -614,26 +571,12 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// 双机托管实例不可通过删机删除：先关闭双机轮询。
-	// 唯一例外是已在上游消失的记录（purge），此路径会同步清掉双机指针。
-	dualManaged := s.isDualManaged(id)
-	missingPurge := sourceTID > 0 && func() bool {
-		row, found := s.Store.InstanceCacheRow(sourceTID, id)
-		return found && !row.Alive
-	}()
-	if dualManaged && !missingPurge {
-		writeJSON(w, http.StatusConflict, errorResponse{Error: "该实例由双机轮询接管，请先关闭双机轮询"})
-		return
-	}
 	// A missing instance cannot be deleted upstream (it is already gone), so
 	// only purge the panel record instead of failing with a 404.
 	if sourceTID > 0 {
 		if row, found := s.Store.InstanceCacheRow(sourceTID, id); found && !row.Alive {
 			if err := s.Store.DeleteInstanceCache(sourceTID, id); err != nil {
 				slog.Warn("purge missing instance cache failed", "token_id", sourceTID, "instance_id", id, "error", err)
-			}
-			if err := s.Store.ClearDualInstance(id); err != nil {
-				slog.Warn("clear dual pointer after purge failed", "instance_id", id, "error", err)
 			}
 			writeJSON(w, http.StatusOK, okResponse{OK: true})
 			return
@@ -663,9 +606,6 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.DeleteInstanceCache(sourceTID, id); err != nil {
 			slog.Warn("delete instance cache failed", "token_id", sourceTID, "instance_id", id, "error", err)
 		}
-	}
-	if err := s.Store.ClearDualInstance(id); err != nil {
-		slog.Warn("clear dual pointer after delete failed", "instance_id", id, "error", err)
 	}
 	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
@@ -752,8 +692,6 @@ type instanceJSON struct {
 	// Missing marks an instance that no longer exists upstream. It stays in
 	// the list as unavailable so the user can migrate it to another account.
 	Missing bool `json:"missing,omitempty"`
-	// DualRole marks the dual-polling role: "" | "active" (使用中) | "standby" (备用).
-	DualRole string `json:"dual_role,omitempty"`
 }
 
 type statusResponse struct {
@@ -773,4 +711,10 @@ type okResponse struct {
 
 type errorResponse struct {
 	Error string `json:"error"`
+}
+
+// StartSelfHealMonitor launches the self-heal monitor goroutine.
+func (s *Server) StartSelfHealMonitor(ctx context.Context, tick time.Duration) {
+	s.selfHealMonitor = NewSelfHealMonitor(s, DefaultBlockCheckAPI, tick, slog.Default(), &http.Client{Timeout: 15 * time.Second})
+	go s.selfHealMonitor.Run(ctx)
 }

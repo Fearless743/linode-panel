@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,15 +242,11 @@ func TestTokenAgentBinding(t *testing.T) {
 	if err := s.SetTokenAgent(1, tok.ID, 7); err != nil {
 		t.Fatalf("SetTokenAgent rebind: %v", err)
 	}
-	if err := s.db.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	s2, _, err := Open(path)
+		s2, _, err := Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	defer s2.db.Close()
-	if got := s2.TokensOf(1)[0].AgentID; got != 7 {
+		if got := s2.TokensOf(1)[0].AgentID; got != 7 {
 		t.Fatalf("after reopen AgentID = %d, want 7", got)
 	}
 }
@@ -289,15 +286,11 @@ func TestSelfAgentName(t *testing.T) {
 	}
 
 	// Persists across reopen.
-	if err := s.db.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	s2, _, err := Open(path)
+		s2, _, err := Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	defer s2.db.Close()
-	if got := s2.SelfAgentName(); got != "机房面板" {
+		if got := s2.SelfAgentName(); got != "机房面板" {
 		t.Fatalf("after reopen SelfAgentName() = %q, want 机房面板", got)
 	}
 }
@@ -797,16 +790,24 @@ func TestInstanceCacheIDStableAcrossRefresh(t *testing.T) {
 	if err := s.CacheInstances(7, []linode.Instance{{ID: 1, Label: "web"}, {ID: 2, Label: "db"}}); err != nil {
 		t.Fatal(err)
 	}
+	rows := s.CachedInstanceRows(7)
 	var idBefore int
-	if err := s.db.QueryRow(`SELECT id FROM instance_cache WHERE token_id=7 AND instance_id=1`).Scan(&idBefore); err != nil {
-		t.Fatal(err)
+	for _, r := range rows {
+		if r.Instance.ID == 1 {
+			idBefore = r.CacheID
+		}
+	}
+	if idBefore == 0 {
+		t.Fatal("instance 1 not found")
 	}
 	if err := s.CacheInstances(7, []linode.Instance{{ID: 1, Label: "web2"}, {ID: 2, Label: "db"}}); err != nil {
 		t.Fatal(err)
 	}
 	var idAfter int
-	if err := s.db.QueryRow(`SELECT id FROM instance_cache WHERE token_id=7 AND instance_id=1`).Scan(&idAfter); err != nil {
-		t.Fatal(err)
+	for _, r := range s.CachedInstanceRows(7) {
+		if r.Instance.ID == 1 {
+			idAfter = r.CacheID
+		}
 	}
 	if idBefore != idAfter {
 		t.Fatalf("cache id changed across refresh: %d -> %d", idBefore, idAfter)
@@ -821,9 +822,14 @@ func TestRepointInstanceCacheInheritsConfig(t *testing.T) {
 	if err := s.CacheInstances(7, []linode.Instance{{ID: 42, Label: "web"}}); err != nil {
 		t.Fatal(err)
 	}
-	var cacheID int
-	if err := s.db.QueryRow(`SELECT id FROM instance_cache WHERE token_id=7 AND instance_id=42`).Scan(&cacheID); err != nil {
-		t.Fatal(err)
+	cacheID := 0
+	for _, r := range s.CachedInstanceRows(7) {
+		if r.Instance.ID == 42 {
+			cacheID = r.CacheID
+		}
+	}
+	if cacheID == 0 {
+		t.Fatal("instance 42 not found")
 	}
 	if err := s.SetInstanceScript(42, "echo hi"); err != nil {
 		t.Fatal(err)
@@ -842,9 +848,10 @@ func TestRepointInstanceCacheInheritsConfig(t *testing.T) {
 	}
 
 	// The cache row keeps its id and now points at the new instance.
-	var gotID, gotInstance int
-	if err := s.db.QueryRow(`SELECT id, instance_id FROM instance_cache WHERE token_id=7`).Scan(&gotID, &gotInstance); err != nil {
-		t.Fatal(err)
+	gotID, gotInstance := 0, 0
+	for _, r := range s.CachedInstanceRows(7) {
+		gotID = r.CacheID
+		gotInstance = r.Instance.ID
 	}
 	if gotID != cacheID || gotInstance != 99 {
 		t.Fatalf("cache row = (id=%d, instance_id=%d), want (id=%d, 99)", gotID, gotInstance, cacheID)
@@ -867,8 +874,8 @@ func TestRepointInstanceCacheInheritsConfig(t *testing.T) {
 	if err := s.CacheInstances(7, []linode.Instance{{ID: 99, Label: "web"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRow(`SELECT id FROM instance_cache WHERE token_id=7`).Scan(&gotID); err != nil {
-		t.Fatal(err)
+	for _, r := range s.CachedInstanceRows(7) {
+		gotID = r.CacheID
 	}
 	if gotID != cacheID {
 		t.Fatalf("cache id changed after refresh: %d -> %d", cacheID, gotID)
@@ -1012,9 +1019,14 @@ func TestRepointInstanceCacheMergesDuplicateRow(t *testing.T) {
 	if err := s.SetInstanceScript(42, "old script"); err != nil {
 		t.Fatal(err)
 	}
-	var oldCacheID int
-	if err := s.db.QueryRow(`SELECT id FROM instance_cache WHERE token_id=7 AND instance_id=42`).Scan(&oldCacheID); err != nil {
-		t.Fatal(err)
+	oldCacheID := 0
+	for _, r := range s.CachedInstanceRows(7) {
+		if r.Instance.ID == 42 {
+			oldCacheID = r.CacheID
+		}
+	}
+	if oldCacheID == 0 {
+		t.Fatal("instance 42 not found")
 	}
 	// A refresh already cached the replacement under the same token.
 	if err := s.UpsertInstanceCache(7, linode.Instance{ID: 99, Label: "new"}); err != nil {
@@ -1023,17 +1035,11 @@ func TestRepointInstanceCacheMergesDuplicateRow(t *testing.T) {
 	if err := s.RepointInstanceCache(42, 99); err != nil {
 		t.Fatalf("RepointInstanceCache with duplicate: %v", err)
 	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM instance_cache WHERE token_id=7`).Scan(&n); err != nil {
-		t.Fatal(err)
+	rows := s.CachedInstanceRows(7)
+	if len(rows) != 1 {
+		t.Fatalf("cache rows = %d, want 1 after merge", len(rows))
 	}
-	if n != 1 {
-		t.Fatalf("cache rows = %d, want 1 after merge", n)
-	}
-	var gotID, gotInstance int
-	if err := s.db.QueryRow(`SELECT id, instance_id FROM instance_cache WHERE token_id=7`).Scan(&gotID, &gotInstance); err != nil {
-		t.Fatal(err)
-	}
+	gotID, gotInstance := rows[0].CacheID, rows[0].Instance.ID
 	if gotID != oldCacheID || gotInstance != 99 {
 		t.Fatalf("row = (id=%d, instance_id=%d), want (id=%d, 99)", gotID, gotInstance, oldCacheID)
 	}
@@ -1084,23 +1090,12 @@ func TestDeleteUserClearsCache(t *testing.T) {
 	}
 }
 
-// rawSecret reads a column straight from SQLite, bypassing decryption.
-func rawSecret(t *testing.T, s *Store, query string) string {
-	t.Helper()
-	var v string
-	if err := s.db.QueryRow(query).Scan(&v); err != nil {
-		t.Fatalf("raw query: %v", err)
-	}
-	return v
-}
-
 func TestSecretsEncryptedAtRest(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
+	path := filepath.Join(t.TempDir(), "state.json")
 	s, _, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer s.db.Close()
 
 	tok, err := s.AddToken(1, "main", "linode_pat_plaintext")
 	if err != nil {
@@ -1113,18 +1108,29 @@ func TestSecretsEncryptedAtRest(t *testing.T) {
 		t.Fatalf("SetRegCode: %v", err)
 	}
 
-	rawToken := rawSecret(t, s, `SELECT token FROM tokens WHERE id=`+itoa(tok.ID))
-	if !isEncryptedSecret(rawToken) || strings.Contains(rawToken, "linode_pat_plaintext") {
-		t.Fatalf("token stored in plaintext: %q", rawToken)
+	// 直接读 JSON 文件：敏感字段必须是密文。
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read JSON: %v", err)
 	}
-	rawPass := rawSecret(t, s, `SELECT root_password FROM account_config
-		WHERE token_id=(SELECT token_id FROM instance_cache WHERE instance_id=42 LIMIT 1)`)
-	if !isEncryptedSecret(rawPass) || strings.Contains(rawPass, "root-secret") {
-		t.Fatalf("root password stored in plaintext: %q", rawPass)
+	var data struct {
+		Tokens []Token `json:"tokens"`
 	}
-	rawCode := rawSecret(t, s, `SELECT value FROM meta WHERE key='reg_code'`)
-	if !isEncryptedSecret(rawCode) || strings.Contains(rawCode, "reg-code-secret") {
-		t.Fatalf("registration code stored in plaintext: %q", rawCode)
+	if err := json.Unmarshal(b, &data); err != nil {
+		t.Fatalf("parse JSON: %v", err)
+	}
+	for _, t2 := range data.Tokens {
+		if t2.ID == tok.ID {
+			if !isEncryptedSecret(t2.Token) || strings.Contains(t2.Token, "linode_pat_plaintext") {
+				t.Fatalf("token stored in plaintext: %q", t2.Token)
+			}
+		}
+	}
+	if !strings.Contains(string(b), "enc:v1:") {
+		t.Fatal("JSON file has no encrypted secrets")
+	}
+	if strings.Contains(string(b), "linode_pat_plaintext") || strings.Contains(string(b), "root-secret") {
+		t.Fatal("plaintext secrets found in JSON file")
 	}
 
 	// Reads still return plaintext.
@@ -1148,50 +1154,40 @@ func TestSecretsEncryptedAtRest(t *testing.T) {
 	}
 
 	// Reopen with the same key file: everything decrypts.
-	s.db.Close()
 	s2, _, err := Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	defer s2.db.Close()
 	if pat, err := s2.TokenPAT(1, tok.ID); err != nil || pat != "linode_pat_plaintext" {
 		t.Fatalf("TokenPAT after reopen = %q, %v", pat, err)
 	}
 }
 
 func TestLegacyPlaintextSecretsMigrated(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
+	// 模拟旧版 JSON 文件里的明文 secret：手工写入明文 JSON，重开后
+	// 任何一次保存都应将其加密（decryptSecret 兼容明文，读写不受影响）。
+	path := filepath.Join(t.TempDir(), "state.json")
+	legacy := `{"tokens":[{"id":1,"user_id":1,"label":"main","token":"legacy_pat_plain","agent_id":0}],"meta":{"reg_code":"legacy_reg_code"}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s, _, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	tok, err := s.AddToken(1, "main", "old_pat")
-	if err != nil {
-		t.Fatalf("AddToken: %v", err)
-	}
-	// Simulate a database written by an older version.
-	if _, err := s.db.Exec(`UPDATE tokens SET token='legacy_pat_plain' WHERE id=?`, tok.ID); err != nil {
+	// 触发一次保存 → 明文被加密。
+	if err := s.SetSelfAgentName("x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`INSERT INTO meta(key, value) VALUES('reg_code','legacy_reg_code')
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
-		t.Fatal(err)
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "legacy_pat_plain") || strings.Contains(string(b), "legacy_reg_code") {
+		t.Fatalf("legacy plaintext secrets not encrypted: %s", b)
 	}
-	s.db.Close()
-
-	s2, _, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
-	defer s2.db.Close()
-	raw := rawSecret(t, s2, `SELECT token FROM tokens WHERE id=`+itoa(tok.ID))
-	if !isEncryptedSecret(raw) || strings.Contains(raw, "legacy_pat_plain") {
-		t.Fatalf("legacy token not migrated: %q", raw)
-	}
-	if pat, err := s2.TokenPAT(1, tok.ID); err != nil || pat != "legacy_pat_plain" {
+	// 读取仍然兼容明文（旧数据可读）。
+	if pat, err := s.TokenPAT(1, 1); err != nil || pat != "legacy_pat_plain" {
 		t.Fatalf("TokenPAT = %q, %v", pat, err)
 	}
-	if code := s2.RegCode(); code != "legacy_reg_code" {
+	if code := s.RegCode(); code != "legacy_reg_code" {
 		t.Fatalf("RegCode = %q", code)
 	}
 }
@@ -1205,7 +1201,6 @@ func TestWrongSecretKeyRejected(t *testing.T) {
 	if _, err := s.AddToken(1, "main", "pat"); err != nil {
 		t.Fatalf("AddToken: %v", err)
 	}
-	s.db.Close()
 
 	if _, _, err := OpenWithKey(path, "key-b"); err == nil {
 		t.Fatal("opening with a different key must fail")

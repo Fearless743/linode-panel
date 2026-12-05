@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +14,11 @@ import (
 	"time"
 
 	"linode-panel/internal/linode"
-	"linode-panel/internal/lish"
 	"linode-panel/internal/store"
 )
 
-// rebuildHarness wires a fakeAPI plus a Manager with injectable RunFn and a
-// fast poll loop so tests complete quickly.
+// rebuildHarness wires a fakeAPI plus a Manager with a fast poll loop so tests
+// complete quickly.
 type rebuildHarness struct {
 	api *fakeAPI
 	mgr *Manager
@@ -130,11 +130,13 @@ func startRebuild(t *testing.T, mgr *Manager, id int, script string) string {
 	return taskID
 }
 
-// TestRebuildHappyPath drives the full success sequence.
+// TestRebuildHappyPath drives the full success sequence and verifies the
+// create options carry cloud-init user_data.
 func TestRebuildHappyPath(t *testing.T) {
 	h := newStatefulHarness(t)
-	// Override createInstance to also assert the exact create options.
+	var createOpts linode.CreateOptions
 	h.api.createInstance = func(_ context.Context, opts linode.CreateOptions) (linode.Instance, error) {
+		createOpts = opts
 		if opts.Region != "us-east" || opts.Type != "g6-standard-1" || opts.Image != "linode/debian12" {
 			t.Fatalf("CreateInstance got wrong opts: %+v", opts)
 		}
@@ -147,20 +149,6 @@ func TestRebuildHappyPath(t *testing.T) {
 		h.status[id] = "running"
 		inst := linode.Instance{ID: id, Region: opts.Region, Type: opts.Type, Image: opts.Image, Status: "running"}
 		return inst, nil
-	}
-	ran := false
-	h.mgr.RunFn = func(_ context.Context, opts lish.Options, script string) (lish.Result, error) {
-		ran = true
-		if opts.InstanceID != 99 || opts.PAT != "" {
-			t.Fatalf("RunFn got wrong opts: %+v", opts)
-		}
-		if opts.Password == "" {
-			t.Fatalf("RunFn opts missing password: %+v", opts)
-		}
-		if script != "echo hi" {
-			t.Fatalf("RunFn got wrong script: %q", script)
-		}
-		return lish.Result{Exit: 0, Stdout: "ok\n"}, nil
 	}
 	h.mgr.sshPort = 22
 
@@ -175,8 +163,17 @@ func TestRebuildHappyPath(t *testing.T) {
 	if task.OldIP != "198.51.100.5" {
 		t.Fatalf("OldIP = %q", task.OldIP)
 	}
-	if !ran {
-		t.Fatalf("RunFn never called")
+
+	// Verify cloud-init user_data is set.
+	if createOpts.Metadata == nil || createOpts.Metadata.UserData == "" {
+		t.Fatalf("CreateOptions.Metadata not set: %+v", createOpts)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(createOpts.Metadata.UserData)
+	if err != nil {
+		t.Fatalf("user_data not valid base64: %v", err)
+	}
+	if !strings.Contains(string(decoded), "echo hi") {
+		t.Fatalf("decoded user_data = %q, want it to contain the script", string(decoded))
 	}
 
 	got := h.sequence()
@@ -194,14 +191,38 @@ func TestRebuildHappyPath(t *testing.T) {
 	}
 }
 
+// TestRebuildSkipBootScript verifies that SkipBootScript omits user_data.
+func TestRebuildSkipBootScript(t *testing.T) {
+	h := newStatefulHarness(t)
+	var createOpts linode.CreateOptions
+	h.api.createInstance = func(_ context.Context, opts linode.CreateOptions) (linode.Instance, error) {
+		createOpts = opts
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		id := 99
+		h.status[id] = "running"
+		return linode.Instance{ID: id, Status: "running"}, nil
+	}
+	h.mgr.sshPort = 22
+
+	taskID, err := h.mgr.StartWithOptions(42, "echo hi", "Secret123!", "", "", true)
+	if err != nil {
+		t.Fatalf("StartWithOptions: %v", err)
+	}
+	task := h.mgr.runToCompletion(t, taskID)
+	if task.Status != StatusSuccess {
+		t.Fatalf("status = %s, want success (err=%q log=%v)", task.Status, task.Err, task.Log)
+	}
+	if createOpts.Metadata != nil {
+		t.Fatalf("CreateOptions.Metadata should be nil when SkipBootScript: %+v", createOpts.Metadata)
+	}
+}
+
 // TestRebuildAttachesAllowAllFirewall verifies the replacement instance gets
 // the allow-all Cloud Firewall attached (so no firewall policy can block SSH),
 // and that a firewall failure does not abort the rebuild.
 func TestRebuildAttachesAllowAllFirewall(t *testing.T) {
 	h := newStatefulHarness(t)
-	h.mgr.RunFn = func(context.Context, lish.Options, string) (lish.Result, error) {
-		return lish.Result{Exit: 0}, nil
-	}
 	var gotRegion string
 	var gotID int
 	h.api.attachFirewall = func(_ context.Context, region string, id int) error {
@@ -220,9 +241,6 @@ func TestRebuildAttachesAllowAllFirewall(t *testing.T) {
 
 	// A firewall failure must not fail the rebuild (best-effort).
 	h2 := newStatefulHarness(t)
-	h2.mgr.RunFn = func(context.Context, lish.Options, string) (lish.Result, error) {
-		return lish.Result{Exit: 0}, nil
-	}
 	h2.api.attachFirewall = func(context.Context, string, int) error {
 		return errors.New("no firewall scope")
 	}
@@ -264,9 +282,6 @@ func TestRebuildOldInstanceNotFoundCreatesNew(t *testing.T) {
 		var ips linode.InstanceIPs
 		ips.IPv4.Public = []linode.IPAddress{{Address: "203.0.113.7", Public: true}}
 		return ips, nil
-	}
-	h.mgr.RunFn = func(context.Context, lish.Options, string) (lish.Result, error) {
-		return lish.Result{Exit: 0}, nil
 	}
 	h.mgr.ResolveInstance = func(id int) (linode.Instance, bool) {
 		if id != 42 {
@@ -359,92 +374,6 @@ func TestRebuildPollTimeout(t *testing.T) {
 		t.Fatalf("status = %s, want failed", task.Status)
 	}
 	if !strings.Contains(task.Err, "超时") {
-		t.Fatalf("Err = %q", task.Err)
-	}
-}
-
-// TestRebuildSSHNonZeroExit verifies a non-zero SSH exit fails but records
-// stdout/stderr in the log.
-func TestRebuildSSHNonZeroExit(t *testing.T) {
-	h := newStatefulHarness(t)
-	h.mgr.RunFn = func(_ context.Context, _ lish.Options, _ string) (lish.Result, error) {
-		return lish.Result{Exit: 3, Stdout: "out", Stderr: "some error line"}, nil
-	}
-
-	id := startRebuild(t, h.mgr, 42, "bad script")
-	task := h.mgr.runToCompletion(t, id)
-	if task.Status != StatusFailed {
-		t.Fatalf("status = %s, want failed", task.Status)
-	}
-	if !strings.Contains(task.Err, "退出码 3") || !strings.Contains(task.Err, "some error line") {
-		t.Fatalf("Err = %q, want exit code + stderr", task.Err)
-	}
-}
-
-// TestRebuildSSHTransportError verifies a transport/auth failure fails the
-// task with the error recorded.
-func TestRebuildSSHTransportError(t *testing.T) {
-	h := newStatefulHarness(t)
-	h.mgr.RunFn = func(_ context.Context, _ lish.Options, _ string) (lish.Result, error) {
-		return lish.Result{}, errors.New("lish: session: connection refused")
-	}
-
-	id := startRebuild(t, h.mgr, 42, "echo hi")
-	task := h.mgr.runToCompletion(t, id)
-	if task.Status != StatusFailed {
-		t.Fatalf("status = %s, want failed", task.Status)
-	}
-	if !strings.Contains(task.Err, "Lish 执行开机脚本失败") || !strings.Contains(task.Err, "connection refused") {
-		t.Fatalf("Err = %q", task.Err)
-	}
-}
-
-// TestRebuildSSHConnectErrorRetriesThenSucceeds verifies a connect failure
-// (sshd not listening yet) is retried and the task still succeeds.
-func TestRebuildSSHConnectErrorRetriesThenSucceeds(t *testing.T) {
-	h := newStatefulHarness(t)
-	h.mgr.BootScriptAttempts = 3
-	h.mgr.BootScriptRetryDelay = 0
-	attempts := 0
-	h.mgr.RunFn = func(_ context.Context, _ lish.Options, _ string) (lish.Result, error) {
-		attempts++
-		if attempts < 3 {
-			return lish.Result{}, errors.New("lish: dial 203.0.113.7:22: connect: connection refused")
-		}
-		return lish.Result{Exit: 0}, nil
-	}
-
-	id := startRebuild(t, h.mgr, 42, "echo hi")
-	task := h.mgr.runToCompletion(t, id)
-	if task.Status != StatusSuccess {
-		t.Fatalf("status = %s, want success (err=%q log=%v)", task.Status, task.Err, task.Log)
-	}
-	if attempts != 3 {
-		t.Fatalf("attempts = %d, want 3", attempts)
-	}
-}
-
-// TestRebuildSSHConnectErrorExhaustsRetries verifies connect failures stop
-// after BootScriptAttempts attempts and fail the task.
-func TestRebuildSSHConnectErrorExhaustsRetries(t *testing.T) {
-	h := newStatefulHarness(t)
-	h.mgr.BootScriptAttempts = 3
-	h.mgr.BootScriptRetryDelay = 0
-	attempts := 0
-	h.mgr.RunFn = func(_ context.Context, _ lish.Options, _ string) (lish.Result, error) {
-		attempts++
-		return lish.Result{}, errors.New("lish: dial 203.0.113.7:22: connect: connection refused")
-	}
-
-	id := startRebuild(t, h.mgr, 42, "echo hi")
-	task := h.mgr.runToCompletion(t, id)
-	if task.Status != StatusFailed {
-		t.Fatalf("status = %s, want failed", task.Status)
-	}
-	if attempts != 3 {
-		t.Fatalf("attempts = %d, want 3", attempts)
-	}
-	if !strings.Contains(task.Err, "Lish 执行开机脚本失败") || !strings.Contains(task.Err, "connection refused") {
 		t.Fatalf("Err = %q", task.Err)
 	}
 }
@@ -687,9 +616,6 @@ func TestInstanceScriptHTTP(t *testing.T) {
 // boot script and auto-rebuild configuration.
 func TestRebuildInheritsInstanceConfig(t *testing.T) {
 	h := newStatefulHarness(t)
-	h.mgr.RunFn = func(context.Context, lish.Options, string) (lish.Result, error) {
-		return lish.Result{}, nil
-	}
 	var createdOpts linode.CreateOptions
 	inner := h.api.createInstance
 	h.api.createInstance = func(ctx context.Context, opts linode.CreateOptions) (linode.Instance, error) {
@@ -901,9 +827,6 @@ func TestRebuildHTTPTaskRoutes(t *testing.T) {
 // TestRebuildProbeFail verifies a failed SSH port probe fails the task.
 func TestRebuildProbeFail(t *testing.T) {
 	h := newStatefulHarness(t)
-	h.mgr.RunFn = func(_ context.Context, _ lish.Options, _ string) (lish.Result, error) {
-		return lish.Result{Exit: 0}, nil
-	}
 	h.mgr.ProbeFn = func(_ context.Context, _ string) error {
 		return errors.New("probe refused")
 	}

@@ -125,16 +125,7 @@ export default function InstanceRow({
           <div className="instance-name">
             {inst.label || "（未命名）"}
             <span className="instance-id">#{inst.id}</span>
-            {!missing && inst.dual_role === "active" && (
-              <span className="tag tag-active" title="双机轮询正在使用的实例">
-                使用中
-              </span>
-            )}
-            {!missing && inst.dual_role === "standby" && (
-              <span className="tag" title="双机轮询备用实例（关机待命）">
-                备用
-              </span>
-            )}
+
           </div>
           {tags.length > 0 && (
             <div className="tags">

@@ -16,9 +16,11 @@
 package linode
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // Instance is a Linode instance; subset returned by
@@ -40,14 +42,33 @@ type Instance struct {
 // CreateOptions is the subset of POST /v4/linode/instances used by the panel.
 // Requires at least one of RootPass / AuthorizedKeys for authentication.
 type CreateOptions struct {
-	Region         string   `json:"region"`
-	Type           string   `json:"type"`
-	Image          string   `json:"image"` // e.g. "linode/debian12"; deploys from this image
-	RootPass       string   `json:"root_pass,omitempty"`
-	AuthorizedKeys []string `json:"authorized_keys,omitempty"`
-	Label          string   `json:"label,omitempty"`
-	Booted         *bool    `json:"booted,omitempty"` // nil → API default (true)
-	Tags           []string `json:"tags,omitempty"`
+	Region         string            `json:"region"`
+	Type           string            `json:"type"`
+	Image          string            `json:"image"` // e.g. "linode/debian12"; deploys from this image
+	RootPass       string            `json:"root_pass,omitempty"`
+	AuthorizedKeys []string          `json:"authorized_keys,omitempty"`
+	Label          string            `json:"label,omitempty"`
+	Booted         *bool             `json:"booted,omitempty"` // nil → API default (true)
+	Tags           []string          `json:"tags,omitempty"`
+	Metadata       *InstanceMetadata `json:"metadata,omitempty"`
+}
+
+// InstanceMetadata carries cloud-init user_data. When non-nil, the instance
+// runs the script during first boot via cloud-init instead of the panel
+// connecting to the Lish console afterwards.
+type InstanceMetadata struct {
+	UserData string `json:"user_data,omitempty"` // base64-encoded cloud-config or script
+}
+
+// WrapUserData wraps a raw bash script as a base64-encoded cloud-init
+// user_data payload. If the script already has a shebang line it is
+// base64-encoded as-is; otherwise a `#!/bin/bash` line is prepended so
+// cloud-init detects it as a script to execute.
+func WrapUserData(script string) string {
+	if !strings.HasPrefix(script, "#!") {
+		script = "#!/bin/bash\n" + script
+	}
+	return base64.StdEncoding.EncodeToString([]byte(script))
 }
 
 // IPAddress is one entry of the ipv4 / ipv6 collections of InstanceIPs.

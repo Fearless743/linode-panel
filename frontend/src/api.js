@@ -181,7 +181,7 @@ export function getRebuildTask(id) {
   return apiFetch("/api/rebuild/tasks/" + encodeURIComponent(id));
 }
 
-// ---------- 账号级「被墙自愈」统一配置（自动换 IP + 双机轮换） ----------
+// ---------- 账号级「被墙自愈」统一配置（自动换 IP） ----------
 export function listSelfHeal() {
   return apiFetch("/api/account/self-heal");
 }
@@ -190,8 +190,8 @@ export function getSelfHeal(tokenId) {
   return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId));
 }
 
-// payload: { mode:'off'|'rebuild'|'dual', enabled, port, threshold,
-//   interval_seconds, script?, root_password?, template_instance_id? }
+// payload: { mode:'off'|'rebuild', enabled, port, threshold,
+//   interval_seconds, max_rebuild_per_day, script?, root_password? }
 export function setSelfHeal(tokenId, payload) {
   return jsonRequest("/api/account/self-heal/" + encodeURIComponent(tokenId), "PUT", payload);
 }
@@ -206,12 +206,6 @@ export function checkSelfHeal(tokenId) {
   return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId) + "/check", {
     method: "POST",
     timeout: 120000,
-  });
-}
-
-export function rotateSelfHeal(tokenId) {
-  return apiFetch("/api/account/self-heal/" + encodeURIComponent(tokenId) + "/rotate", {
-    method: "POST",
   });
 }
 

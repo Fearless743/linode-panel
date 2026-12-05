@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"linode-panel/internal/linode"
-	"linode-panel/internal/lish"
 )
 
 // LinodeAPI is the subset of the Linode client used by the executor.
@@ -26,10 +25,6 @@ type LinodeAPI interface {
 	DeleteInstance(ctx context.Context, id int) error
 }
 
-// RunFn runs the boot script on an instance's Lish console with the root
-// password. apiBase overrides the Linode API endpoint (empty = official).
-type RunFn func(ctx context.Context, instanceID int, pat, apiBase, password, script string) error
-
 // ProbeFn verifies the instance's SSH port is reachable.
 type ProbeFn func(ctx context.Context, host string, port int) error
 
@@ -41,8 +36,6 @@ type Executor struct {
 	APIBase string
 	// SSHPort is the SSH port used for the post-rebuild probe.
 	SSHPort int
-	// Run executes the boot script over the Lish console. Defaults to DefaultRunFn.
-	Run RunFn
 	// Probe verifies the instance's SSH port is reachable.
 	Probe ProbeFn
 	// NewAPI builds a LinodeAPI for one PAT. Defaults to linode.New with APIBase applied.
@@ -60,30 +53,7 @@ func NewExecutor() *Executor {
 	return &Executor{
 		APIBase: "https://api.linode.com/v4",
 		SSHPort: 22,
-		Run:     DefaultRunFn,
 	}
-}
-
-// DefaultRunFn wraps lish.Run with the Executor's signature.
-func DefaultRunFn(ctx context.Context, instanceID int, pat, apiBase, password, script string) error {
-	res, err := lish.Run(ctx, lish.Options{
-		InstanceID: instanceID,
-		PAT:        pat,
-		Password:   password,
-		APIBase:    apiBase,
-		Timeout:    5 * time.Minute,
-	}, script)
-	if err != nil {
-		return err
-	}
-	if res.Exit != 0 {
-		detail := res.Stderr
-		if detail == "" {
-			detail = res.Stdout
-		}
-		return fmt.Errorf("Lish 脚本退出码 %d: %s", res.Exit, detail)
-	}
-	return nil
 }
 
 // API returns a LinodeAPI for the given PAT, using NewAPI if set.
@@ -288,13 +258,14 @@ func (e *Executor) Execute(ctx context.Context, cmd Command, report Reporter) {
 }
 
 // Rebuild executes the full rebuild orchestration:
-// shutdown old → delete → create (root password, booted) → wait running →
-// Lish console script (root password) → probe SSH port. progress (when non-nil) is
-// called with a Chinese label before each step. fallback, when non-nil, is the
-// panel's cached snapshot of the old instance; it is used to create the
-// replacement directly when the old instance no longer exists upstream (404),
-// in which case shutdown/delete are skipped. It returns the replacement
-// instance's Linode id (0 when it was never created) and its host address.
+// shutdown old → delete → create (root password, booted, cloud-init user_data)
+// → wait running (cloud-init executes script during boot) → probe SSH port.
+// progress (when non-nil) is called with a Chinese label before each step.
+// fallback, when non-nil, is the panel's cached snapshot of the old instance;
+// it is used to create the replacement directly when the old instance no longer
+// exists upstream (404), in which case shutdown/delete are skipped.
+// It returns the replacement instance's Linode id (0 when it was never created)
+// and its host address.
 func (e *Executor) Rebuild(ctx context.Context, id int, script, rootPass, pat string, fallback *linode.Instance, progress func(step string)) (int, string, error) {
 	api := e.API(pat)
 	step := func(n int, format string, args ...any) {
@@ -336,7 +307,7 @@ func (e *Executor) Rebuild(ctx context.Context, id int, script, rootPass, pat st
 
 	booted := true
 	step(3, "创建新实例 (region=%s type=%s image=%s)", old.Region, old.Type, old.Image)
-	newInst, err := api.CreateInstance(ctx, linode.CreateOptions{
+	createOpts := linode.CreateOptions{
 		Region:   old.Region,
 		Type:     old.Type,
 		Image:    old.Image,
@@ -344,29 +315,27 @@ func (e *Executor) Rebuild(ctx context.Context, id int, script, rootPass, pat st
 		Tags:     old.Tags,
 		RootPass: rootPass,
 		Booted:   &booted,
-	})
+	}
+	// The boot script is passed as cloud-init user_data so it executes
+	// during first boot instead of the agent connecting to Lish afterwards.
+	if script != "" {
+		createOpts.Metadata = &linode.InstanceMetadata{
+			UserData: linode.WrapUserData(script),
+		}
+	}
+	newInst, err := api.CreateInstance(ctx, createOpts)
 	if err != nil {
 		return 0, "", fmt.Errorf("创建新实例失败: %w", err)
 	}
 	newID := newInst.ID
 
-	step(4, "等待新实例 %d 运行", newID)
+	step(4, "等待新实例 %d 运行（cloud-init 执行开机脚本）", newID)
 	if err := e.waitStatus(ctx, api, newID, "running"); err != nil {
 		return newID, "", err
 	}
 
-	step(5, "在 Lish 控制台执行开机脚本")
-	if e.Run == nil {
-		return newID, "", fmt.Errorf("Lish 运行器未配置")
-	}
-	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	if err := e.Run(runCtx, newID, pat, e.APIBase, rootPass, script); err != nil {
-		return newID, "", fmt.Errorf("Lish 执行开机脚本失败: %w", err)
-	}
-
-	// The SSH probe is only a post-check. Lish needs no public IP, so a
-	// missing IP must not fail an otherwise successful console run.
+	// The SSH probe is only a post-check. cloud-init needs no public IP, so a
+	// missing IP must not fail an otherwise successful boot.
 	ips, ipErr := api.GetInstanceIPs(ctx, newID)
 	host := ""
 	if ipErr == nil {
@@ -376,12 +345,12 @@ func (e *Executor) Rebuild(ctx context.Context, id int, script, rootPass, pat st
 		}
 	}
 	if host != "" {
-		step(6, "探测 SSH 端口 %s:%d", host, e.SSHPort)
+		step(5, "探测 SSH 端口 %s:%d", host, e.SSHPort)
 		if err := e.ProbePort(ctx, host); err != nil {
 			return newID, host, fmt.Errorf("SSH 端口探测失败: %w", err)
 		}
 	} else {
-		step(6, "跳过 SSH 端口探测（无公网 IP，Lish 执行完成）")
+		step(5, "跳过 SSH 端口探测（无公网 IP，cloud-init 执行完成）")
 	}
 	return newID, host, nil
 }

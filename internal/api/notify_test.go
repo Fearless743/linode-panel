@@ -34,7 +34,6 @@ func TestNotifyConfigRoundTrip(t *testing.T) {
 	if !enabled || token != "tok" || chat != "123" {
 		t.Fatalf("NotifyTarget = %q %q %v", token, chat, enabled)
 	}
-	// token 留空保持不变。
 	if err := srv.Store.SetNotifyConfig(false, "456", ""); err != nil {
 		t.Fatalf("SetNotifyConfig: %v", err)
 	}
@@ -42,7 +41,6 @@ func TestNotifyConfigRoundTrip(t *testing.T) {
 	if enabled || token != "" || chat != "" {
 		t.Fatalf("disabled target = %q %q %v", token, chat, enabled)
 	}
-	// 关闭后 token 仍保留，再开时可用。
 	if err := srv.Store.SetNotifyConfig(true, "456", ""); err != nil {
 		t.Fatalf("SetNotifyConfig: %v", err)
 	}
@@ -54,7 +52,6 @@ func TestNotifyConfigRoundTrip(t *testing.T) {
 
 func TestNotifyAPIRequiresAdmin(t *testing.T) {
 	srv, session := newSelfHealServer(t)
-	// admin (seeded id 1) 可访问。
 	req := httptest.NewRequest(http.MethodGet, "/api/notify", nil)
 	authed(req, session)
 	rr := httptest.NewRecorder()
@@ -62,7 +59,6 @@ func TestNotifyAPIRequiresAdmin(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin GET /api/notify = %d %s", rr.Code, rr.Body.String())
 	}
-	// 保存 + 测试发送（注入发送器避免调真实 TG）。
 	if err := srv.Store.SetNotifyConfig(true, "123", "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +68,8 @@ func TestNotifyAPIRequiresAdmin(t *testing.T) {
 		return nil
 	}
 	m := &SelfHealMonitor{srv: srv}
-	m.notifyDualRotated(1, "acc", "1.1.1.1", "2.2.2.2", 99)
+	m.notifyAutoRebuilt("web", 99, "1.1.1.1", "2.2.2.2", "")
 	if len(sent) != 1 || !strings.Contains(sent[0], "2.2.2.2") || !strings.Contains(sent[0], "被墙") {
-		t.Fatalf("dual notify = %v", sent)
+		t.Fatalf("notify = %v", sent)
 	}
 }

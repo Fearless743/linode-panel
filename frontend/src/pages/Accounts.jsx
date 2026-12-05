@@ -18,7 +18,7 @@ export default function Accounts() {
   // 弹窗状态。
   const [addTokenOpen, setAddTokenOpen] = useState(false);
   const [editToken, setEditToken] = useState(null); // token object to edit, null = closed
-  const [configToken, setConfigToken] = useState(null); // 账号级配置弹窗的账号（双机为其中开关）
+  const [configToken, setConfigToken] = useState(null); // 账号级配置弹窗的账号
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [selfHealList, setSelfHealList] = useState([]);
   const [allInstances, setAllInstances] = useState([]);
@@ -211,9 +211,7 @@ export default function Accounts() {
                   <td>
                     {sh && sh.enabled ? (
                       <span title={sh.last_detail || sh.last_status || ""}>
-                        {sh.mode === "dual"
-                          ? `双机轮换（A #${sh.active_instance_id}${sh.standby_instance_id ? ` / 备 #${sh.standby_instance_id}` : ""}）`
-                          : "自动换 IP"}
+                        自动换 IP
                       </span>
                     ) : (
                       <span className="agent-unbound">关闭</span>

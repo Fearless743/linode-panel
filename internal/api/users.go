@@ -69,7 +69,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 			Username:   u.Username,
 			GroupID:    u.GroupID,
 			GroupName:  gn,
-			TokenCount: len(u.Tokens),
+			TokenCount: len(s.Store.TokensOf(u.ID)),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
@@ -177,8 +177,8 @@ func (s *Server) handleListTokens(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "用户不存在"})
 		return
 	}
-	out := make([]tokenJSON, 0, len(user.Tokens))
-	for _, t := range user.Tokens {
+	out := make([]tokenJSON, 0, len(s.Store.TokensOf(user.ID)))
+	for _, t := range s.Store.TokensOf(user.ID) {
 		out = append(out, s.tokenJSONFor(t))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})

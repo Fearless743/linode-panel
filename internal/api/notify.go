@@ -11,9 +11,6 @@ import (
 )
 
 // ---------- TG 通知 ----------
-//
-// 全局单例配置（管理员设置 Bot Token + Chat ID），被墙触发轮换/重建成功后
-// 通知新 IP，并显示距上次被墙的间隔。
 
 // formatBlockedInterval 将上次被墙时间格式化为距今的中文时长；无记录则返回
 // "首次被墙"。
@@ -83,27 +80,6 @@ func (s *Server) notifyClient() *http.Client {
 		return s.NotifyHTTP
 	}
 	return &http.Client{Timeout: 15 * time.Second}
-}
-
-// notifyDualRotated 在双机轮换成功后通知：旧 IP → 新 IP + 间隔。
-func (m *SelfHealMonitor) notifyDualRotated(cfgTokenID int, label, oldIP, newIP string, newActiveID int) {
-	prev := m.srv.Store.DualLastBlockedAt(cfgTokenID)
-	now := time.Now().UTC()
-	interval := formatBlockedInterval(prev, now)
-	_ = m.srv.Store.SetDualLastBlockedAt(cfgTokenID, now.Format(time.RFC3339))
-	text := fmt.Sprintf("🚨 双机轮询被墙轮换\n账号：%s\n旧实例 IP：%s\n✅ 新使用中：#%d %s\n%s",
-		label, oldIP, newActiveID, newIP, interval)
-	if err := m.srv.sendTelegram(context.Background(), text); err != nil {
-		slog.Warn("双机轮询 TG 通知失败", "error", err)
-	}
-}
-
-// notifyDualFailed 在双机轮换失败时通知（无新 IP）。
-func (m *SelfHealMonitor) notifyDualFailed(label, reason string) {
-	text := fmt.Sprintf("⚠️ 双机轮询轮换失败\n账号：%s\n原因：%s", label, reason)
-	if err := m.srv.sendTelegram(context.Background(), text); err != nil {
-		slog.Warn("双机轮询 TG 通知失败", "error", err)
-	}
 }
 
 // notifyAutoRebuilt 在自动换 IP 重建成功后通知：旧 IP → 新 IP + 间隔。

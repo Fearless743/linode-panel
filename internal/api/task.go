@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"linode-panel/internal/linode"
-	"linode-panel/internal/lish"
 )
 
 const (
@@ -48,13 +47,12 @@ type Task struct {
 	EndedAt    string   `json:"ended_at"`
 
 	// rootPass is the instance's saved root password, used for the replacement
-	// instance and for the Lish console boot-script run. It is deliberately
-	// unexported so it never appears in task JSON.
+	// instance. It is deliberately unexported so it never appears in task JSON.
 	rootPass string
 
-	// SkipBootScript skips the boot-script step (dual standby rebuilds):
-	// the replacement is created without running any script, and success is
-	// decided by the SSH port probe alone.
+	// SkipBootScript skips the boot-script step: the replacement is
+	// created without running any script, and success is decided by the
+	// SSH port probe alone.
 	SkipBootScript bool `json:"skip_boot_script,omitempty"`
 
 	// NewInstanceID is the id of the instance created by the rebuild, set as
@@ -96,10 +94,6 @@ type Manager struct {
 	// APIBase applied. Injectable for tests to record the per-run PAT.
 	newAPI func(pat string) LinodeAPI
 
-	// RunFn executes the boot script over the Lish console. Injectable for
-	// tests; defaults to lish.Run.
-	RunFn func(context.Context, lish.Options, string) (lish.Result, error)
-
 	// ProbeFn checks TCP connectivity to a host's SSH port. Injectable for
 	// tests; defaults to a net.DialTimeout with sshProbeTimeout.
 	ProbeFn func(context.Context, string) error
@@ -107,13 +101,6 @@ type Manager struct {
 	// PollInterval and PollTimeout bound status polling (steps 5-6).
 	PollInterval time.Duration
 	PollTimeout  time.Duration
-
-	// BootScriptAttempts is the total number of console attempts when the
-	// boot script cannot connect, and BootScriptRetryDelay is the pause
-	// between those attempts. Non-connect errors are never retried.
-	// Defaults: 3 attempts, 1 minute apart.
-	BootScriptAttempts   int
-	BootScriptRetryDelay time.Duration
 
 	// RepointCache, when set, is called as soon as a rebuild has created the
 	// replacement instance: the panel re-points the instance's stable cache row
@@ -130,14 +117,11 @@ type Manager struct {
 
 func NewManager(api LinodeAPI) *Manager {
 	m := &Manager{
-		tasks:                map[string]*Task{},
-		busy:                 map[int]string{},
-		api:                  api,
-		RunFn:                lish.Run,
-		PollInterval:         3 * time.Second,
-		PollTimeout:          10 * time.Minute,
-		BootScriptAttempts:   3,
-		BootScriptRetryDelay: time.Minute,
+		tasks:        map[string]*Task{},
+		busy:         map[int]string{},
+		api:          api,
+		PollInterval: 3 * time.Second,
+		PollTimeout:  10 * time.Minute,
 	}
 	m.newAPI = func(pat string) LinodeAPI {
 		c := linode.New(pat)
@@ -161,14 +145,13 @@ func (m *Manager) SetSSHPort(port int) {
 // instance are serialized: while one is in flight, Start returns ErrBusy.
 // Different instances may be rebuilt concurrently. The pat is the
 // Personal Access Token for the requesting user's chosen token; rootPass is the
-// instance's saved root password (required for the Lish boot-script run), and
+// instance's saved root password (used for the replacement instance), and
 // tokenLabel is recorded on the task for display.
 func (m *Manager) Start(instanceID int, script, rootPass, pat string, tokenLabel string) (string, error) {
 	return m.StartWithOptions(instanceID, script, rootPass, pat, tokenLabel, false)
 }
 
-// StartWithOptions is Start plus the SkipBootScript flag used by dual standby
-// rebuilds (replacement created without running any script).
+// StartWithOptions is Start plus the SkipBootScript flag.
 func (m *Manager) StartWithOptions(instanceID int, script, rootPass, pat string, tokenLabel string, skipBootScript bool) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -92,8 +92,9 @@ const SessionTTL = 7 * 24 * time.Hour
 
 // Token is one Linode Personal Access Token belonging to a user.
 type Token struct {
-	ID    int    `json:"id"`
-	Label string `json:"label"`
+	ID     int    `json:"id"`
+	UserID int    `json:"user_id"`
+	Label  string `json:"label"`
 	Token string `json:"token"` // plaintext in memory; encrypted at rest in SQLite
 	// AgentID is the agent bound to this account (0 = unbound). When set,
 	// via-agent operations for this account are routed to that agent.

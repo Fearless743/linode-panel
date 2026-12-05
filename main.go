@@ -99,7 +99,7 @@ func main() {
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 
-	// 统一的被墙自愈监测（rebuild 换 IP 与 dual 双机轮换共用一个后台循环）。
+	// 被墙自愈监测（rebuild 换 IP）。
 	if *selfHeal {
 		apiSrv.StartSelfHealMonitor(rootCtx, *selfHealTick)
 		log.Info("被墙自愈监测已启动", "tick", selfHealTick.String(), "check_api", *selfHealCheckAPI)
